@@ -1,0 +1,25 @@
+{
+  "name": "tazo-chat-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Phase 1 foundation for the Tazo chat server",
+  "main": "server/src/server.js",
+  "scripts": {
+    "start": "node server/src/server.js",
+    "migrate": "node-pg-migrate -m server/migrations",
+    "test": "node --test --test-concurrency=1"
+  },
+  "dependencies": {
+    "dotenv": "17.2.3",
+    "express": "5.1.0",
+    "node-pg-migrate": "8.0.3",
+    "pg": "8.16.3",
+    "socket.io": "4.8.1"
+  },
+  "devDependencies": {
+    "supertest": "7.1.4"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
