@@ -12,7 +12,14 @@ function errorHandler(error, req, res, next) {
     duration: Math.round(duration * 100) / 100
   });
 
-  res.status(500).json({ message: "The server could not complete the request." });
+  const status = error.status && error.status >= 400 && error.status < 600 ? error.status : 500;
+  const message = status === 500
+    ? "The server could not complete the request."
+    : error.message;
+  res.status(status).json({
+    message,
+    ...(error.code ? { code: error.code } : {})
+  });
 }
 
 module.exports = errorHandler;
