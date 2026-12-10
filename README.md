@@ -1,6 +1,8 @@
 # Tazo Server
 
-Phase 1 provides only the server foundation. It does not include login, chats, or media.
+The server provides authentication, profiles, contacts, conversations, messages,
+read state, Socket.IO presence and typing events, notification-token registration,
+media presigning, and account export endpoints.
 
 ## Requirements
 
@@ -38,3 +40,26 @@ The health endpoint is `GET http://localhost:3000/health`.
 The server never logs environment values or secrets. Request logs contain only time, level,
 request ID, route, status, and duration. Database values are accessed only through
 parameterized queries.
+
+## API overview
+
+- `POST /auth/register`, `POST /auth/login`, `POST /auth/logout`
+- `GET /auth/me`, `GET/PATCH /users/me`, `GET /users/search?q=...`
+- `GET/POST /conversations`, `POST /conversations/:id/members`
+- `GET/POST /conversations/:id/messages`, `PATCH/DELETE /messages/:id`
+- `POST /conversations/:id/read`
+- `PUT/DELETE /notifications/push-token`
+- `POST /media/presign`
+- `GET /backup/export`, `POST /backup/drive`
+- `GET/POST /contacts`, `DELETE /contacts/:id`
+- `POST/DELETE /blocks`
+
+Send bearer session tokens as `Authorization: Bearer <token>`.
+
+Optional providers are adapters. Firebase, R2, and Google Drive calls return
+`503 PROVIDER_NOT_CONFIGURED` until their environment variables are supplied.
+No provider credentials or secrets are stored in source control.
+
+Socket.IO connections require `{ auth: { token } }` or `?token=<token>`.
+The `typing`, `message.created`, `conversation.join`, and `conversation.leave`
+events are available after joining an authorized conversation.

@@ -2,7 +2,7 @@
   "name": "tazo-chat-server",
   "version": "1.0.0",
   "private": true,
-  "description": "Phase 1 foundation for the Tazo chat server",
+  "description": "Tazo chat server API and realtime foundation",
   "main": "server/src/server.js",
   "scripts": {
     "start": "node server/src/server.js",
