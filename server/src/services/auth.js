@@ -1,0 +1,86 @@
+const crypto = require("crypto");
+const { pool } = require("../db");
+const config = require("../config");
+const HttpError = require("../utils/httpError");
+
+function hashPassword(password, salt = crypto.randomBytes(16).toString("hex")) {
+  const hash = crypto.pbkdf2Sync(password, salt, 120000, 32, "sha256").toString("hex");
+  return { salt, hash };
+}
+
+function createToken() {
+  return crypto.randomBytes(32).toString("base64url");
+}
+
+function tokenHash(token) {
+  return crypto.createHash("sha256").update(token).digest("hex");
+}
+
+async function register({ username, displayName, email, password }) {
+  username = String(username || "").trim().toLowerCase();
+  displayName = String(displayName || "").trim();
+  email = email ? String(email).trim().toLowerCase() : null;
+  if (!/^[a-z0-9_.-]{3,40}$/.test(username)) throw new HttpError(400, "Username must be 3-40 characters using letters, numbers, dots, underscores or hyphens.", "VALIDATION_ERROR");
+  if (!displayName || displayName.length > 100) throw new HttpError(400, "A display name is required.", "VALIDATION_ERROR");
+  if (typeof password !== "string" || password.length < 8) throw new HttpError(400, "Password must be at least 8 characters.", "VALIDATION_ERROR");
+  const passwordHash = hashPassword(password);
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const result = await client.query(
+      "INSERT INTO users (username, display_name, email, password_hash, password_salt) VALUES ($1,$2,$3,$4,$5) RETURNING id, username, display_name, email, avatar_url, status, status_message, created_at",
+      [username, displayName, email, passwordHash.hash, passwordHash.salt]
+    );
+    const user = result.rows[0];
+    const token = createToken();
+    await client.query(
+      "INSERT INTO auth_sessions (user_id, token_hash, expires_at) VALUES ($1,$2,$3)",
+      [user.id, tokenHash(token), new Date(Date.now() + config.sessionTtlMs)]
+    );
+    await client.query("COMMIT");
+    return { token, user };
+  } catch (error) {
+    await client.query("ROLLBACK");
+    if (error.code === "23505") throw new HttpError(409, "That username or email is already in use.", "CONFLICT");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function login({ username, email, password }) {
+  if (typeof password !== "string") throw new HttpError(400, "Password is required.", "VALIDATION_ERROR");
+  const identity = String(username || email || "").trim().toLowerCase();
+  if (!identity) throw new HttpError(400, "Username or email is required.", "VALIDATION_ERROR");
+  const result = await pool.query(
+    "SELECT * FROM users WHERE username=$1 OR email=$2",
+    [identity, identity]
+  );
+  const user = result.rows[0];
+  if (!user || !user.password_salt || !user.password_hash) throw new HttpError(401, "Invalid username or password.", "INVALID_CREDENTIALS");
+  const hash = crypto.pbkdf2Sync(password, user.password_salt, 120000, 32, "sha256").toString("hex");
+  if (!crypto.timingSafeEqual(Buffer.from(hash, "hex"), Buffer.from(user.password_hash, "hex"))) throw new HttpError(401, "Invalid username or password.", "INVALID_CREDENTIALS");
+  const token = createToken();
+  await pool.query("INSERT INTO auth_sessions (user_id, token_hash, expires_at) VALUES ($1,$2,$3)", [user.id, tokenHash(token), new Date(Date.now() + config.sessionTtlMs)]);
+  delete user.password_hash;
+  delete user.password_salt;
+  return { token, user };
+}
+
+async function authenticate(token) {
+  if (!token) throw new HttpError(401, "Authentication is required.", "UNAUTHORIZED");
+  const result = await pool.query(
+    `SELECT u.id, u.username, u.display_name, u.email, u.avatar_url, u.status, u.status_message, u.created_at
+     FROM auth_sessions s JOIN users u ON u.id=s.user_id
+     WHERE s.token_hash=$1 AND s.expires_at > CURRENT_TIMESTAMP`,
+    [tokenHash(token)]
+  );
+  if (!result.rows[0]) throw new HttpError(401, "Authentication is invalid or expired.", "UNAUTHORIZED");
+  return result.rows[0];
+}
+
+async function logout(token) {
+  if (token) await pool.query("DELETE FROM auth_sessions WHERE token_hash=$1", [tokenHash(token)]);
+}
+
+module.exports = { register, login, authenticate, logout, createToken, tokenHash };
