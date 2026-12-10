@@ -7,6 +7,7 @@ const { closeDatabase } = require("./db");
 const app = createApp();
 const httpServer = http.createServer(app);
 const io = setupSocket(httpServer);
+app.locals.io = io;
 
 httpServer.listen(config.port, () => {
   console.log(JSON.stringify({

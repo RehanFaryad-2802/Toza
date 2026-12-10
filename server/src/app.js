@@ -4,6 +4,14 @@ const requestId = require("./middleware/requestId");
 const createRateLimit = require("./middleware/rateLimit");
 const errorHandler = require("./middleware/errorHandler");
 const healthRoute = require("./routes/health");
+const authRoute = require("./routes/auth");
+const usersRoute = require("./routes/users");
+const conversationsRoute = require("./routes/conversations");
+const messagesRoute = require("./routes/messages");
+const notificationsRoute = require("./routes/notifications");
+const mediaRoute = require("./routes/media");
+const backupRoute = require("./routes/backup");
+const socialRoute = require("./routes/social");
 const logger = require("./utils/logger");
 
 function createApp(options = {}) {
@@ -35,6 +43,14 @@ function createApp(options = {}) {
   });
 
   app.use("/health", healthRoute);
+  app.use("/auth", authRoute);
+  app.use("/users", usersRoute);
+  app.use("/conversations", conversationsRoute);
+  app.use("/", messagesRoute);
+  app.use("/notifications", notificationsRoute);
+  app.use("/media", mediaRoute);
+  app.use("/backup", backupRoute);
+  app.use("/", socialRoute);
 
   app.use((req, res) => {
     res.status(404).json({ message: "The requested route was not found." });
