@@ -14,6 +14,16 @@ async function requireMember(conversationId, userId) {
   if (!result.rows[0]) throw new HttpError(403, "You are not a member of this conversation.", "FORBIDDEN");
 }
 
+async function requireAdmin(conversationId, userId) {
+  const result = await pool.query(
+    "SELECT role FROM conversation_members WHERE conversation_id=$1 AND user_id=$2",
+    [conversationId, userId]
+  );
+  if (!result.rows[0] || !["owner", "admin"].includes(result.rows[0].role)) {
+    throw new HttpError(403, "Only an admin can change this group.", "FORBIDDEN");
+  }
+}
+
 router.post("/", async (req, res, next) => {
   const client = await pool.connect();
   try {
@@ -78,7 +88,10 @@ router.get("/:id", async (req, res, next) => {
 
 router.post("/:id/members", async (req, res, next) => {
   try {
-    await requireMember(req.params.id, req.user.id);
+    const conversation = await pool.query("SELECT type FROM conversations WHERE id=$1", [req.params.id]);
+    if (!conversation.rows[0]) throw new HttpError(404, "Conversation not found.", "NOT_FOUND");
+    if (conversation.rows[0].type === "group") await requireAdmin(req.params.id, req.user.id);
+    else await requireMember(req.params.id, req.user.id);
     const userId = req.body.userId;
     if (!userId) throw new HttpError(400, "userId is required.", "VALIDATION_ERROR");
     await pool.query(
@@ -91,9 +104,34 @@ router.post("/:id/members", async (req, res, next) => {
 
 router.delete("/:id/members/:userId", async (req, res, next) => {
   try {
-    await requireMember(req.params.id, req.user.id);
+    const conversation = await pool.query("SELECT type FROM conversations WHERE id=$1", [req.params.id]);
+    if (!conversation.rows[0]) throw new HttpError(404, "Conversation not found.", "NOT_FOUND");
+    if (conversation.rows[0].type === "group") await requireAdmin(req.params.id, req.user.id);
+    else await requireMember(req.params.id, req.user.id);
     await pool.query("DELETE FROM conversation_members WHERE conversation_id=$1 AND user_id=$2", [req.params.id, req.params.userId]);
     res.status(204).end();
+  } catch (error) { next(error); }
+});
+
+router.post("/:id/request/accept", requireAuth, async (req, res, next) => {
+  try {
+    await pool.query(
+      "UPDATE message_requests SET status='accepted' WHERE conversation_id=$1 AND receiver_id=$2",
+      [req.params.id, req.user.id]
+    );
+    await pool.query("UPDATE conversations SET request_status='accepted' WHERE id=$1", [req.params.id]);
+    res.json({ accepted: true });
+  } catch (error) { next(error); }
+});
+
+router.post("/:id/request/block", requireAuth, async (req, res, next) => {
+  try {
+    await pool.query(
+      "UPDATE message_requests SET status='blocked' WHERE conversation_id=$1 AND receiver_id=$2",
+      [req.params.id, req.user.id]
+    );
+    await pool.query("UPDATE conversations SET request_status='blocked' WHERE id=$1", [req.params.id]);
+    res.json({ blocked: true });
   } catch (error) { next(error); }
 });
 
