@@ -3,11 +3,16 @@ const auth = require("../services/auth");
 const { requireAuth, bearerToken } = require("../middleware/auth");
 const HttpError = require("../utils/httpError");
 const config = require("../config");
+const { normalizePhone, validUsername, validPassword } = require("../utils/run1Validation");
+const { pool } = require("../db");
+const { firebasePhone } = require("../services/adapters");
 
 const router = express.Router();
 
 router.post("/register", async (req, res, next) => {
   try {
+    if (!validUsername(req.body.username)) throw new HttpError(400, "Username must be 3-20 characters using letters, numbers or underscores.", "VALIDATION_ERROR");
+    if (!validPassword(req.body.password)) throw new HttpError(400, "Password must be at least 8 characters.", "VALIDATION_ERROR");
     const result = await auth.register(req.body || {});
     res.status(201).json(result);
   } catch (error) { next(error); }
@@ -21,6 +26,10 @@ router.post("/login", async (req, res, next) => {
 
 router.post("/logout", requireAuth, async (req, res, next) => {
   try {
+    if (req.body && req.body.allDevices) {
+      await auth.logoutAll(req.user.id);
+      return res.status(204).end();
+    }
     await auth.logout(req.token);
     res.status(204).end();
   } catch (error) { next(error); }
@@ -33,6 +42,49 @@ router.post("/firebase", async (req, res, next) => {
     }
     if (!req.body.idToken) throw new HttpError(400, "idToken is required.", "VALIDATION_ERROR");
     res.status(501).json({ message: "Firebase token verification adapter is not implemented.", code: "NOT_IMPLEMENTED" });
+  } catch (error) { next(error); }
+});
+
+router.post("/phone-code", async (req, res, next) => {
+  try {
+    const phone = normalizePhone(req.body.phone);
+    if (!phone) throw new HttpError(400, "A phone number is required.", "VALIDATION_ERROR");
+    const existing = await pool.query("SELECT id FROM users WHERE phone=$1 LIMIT 1", [phone]);
+    if (existing.rows[0]) {
+      throw new HttpError(409, "This number is already registered. Log in or use Forgot password.", "PHONE_REGISTERED");
+    }
+    await firebasePhone.sendCode(phone);
+    await pool.query(
+      "INSERT INTO phone_code_requests (phone,purpose) VALUES ($1,'signup')",
+      [phone]
+    );
+    res.status(204).end();
+  } catch (error) { next(error); }
+});
+
+router.post("/forgot-password/code", async (req, res, next) => {
+  try {
+    const phone = normalizePhone(req.body.phone);
+    if (!phone) throw new HttpError(400, "A phone number is required.", "VALIDATION_ERROR");
+    const existing = await pool.query("SELECT id FROM users WHERE phone=$1 LIMIT 1", [phone]);
+    if (existing.rows[0]) await firebasePhone.sendCode(phone);
+    res.json({ message: "If this phone is registered, a verification code has been sent." });
+  } catch (error) { next(error); }
+});
+
+router.post("/forgot-password/reset", async (req, res, next) => {
+  try {
+    const phone = normalizePhone(req.body.phone);
+    const idToken = String(req.body.idToken || "");
+    if (!phone || !idToken) throw new HttpError(400, "Phone and verification token are required.", "VALIDATION_ERROR");
+    if (!validPassword(req.body.password)) throw new HttpError(400, "Password must be at least 8 characters.", "VALIDATION_ERROR");
+    await firebasePhone.verifyIdToken(idToken);
+    const passwordHash = await auth.hashPassword(req.body.password);
+    await pool.query(
+      "UPDATE users SET password_hash=$1,password_salt=$2,updated_at=CURRENT_TIMESTAMP WHERE phone=$3",
+      [passwordHash.hash, null, phone]
+    );
+    res.json({ message: "Password updated." });
   } catch (error) { next(error); }
 });
 

@@ -1,11 +1,12 @@
 const crypto = require("crypto");
+const argon2 = require("argon2");
 const { pool } = require("../db");
 const config = require("../config");
 const HttpError = require("../utils/httpError");
 
-function hashPassword(password, salt = crypto.randomBytes(16).toString("hex")) {
-  const hash = crypto.pbkdf2Sync(password, salt, 120000, 32, "sha256").toString("hex");
-  return { salt, hash };
+async function hashPassword(password) {
+  const hash = await argon2.hash(password, { type: argon2.argon2id });
+  return { salt: null, hash };
 }
 
 function createToken() {
@@ -23,7 +24,7 @@ async function register({ username, displayName, email, password }) {
   if (!/^[a-z0-9_.-]{3,40}$/.test(username)) throw new HttpError(400, "Username must be 3-40 characters using letters, numbers, dots, underscores or hyphens.", "VALIDATION_ERROR");
   if (!displayName || displayName.length > 100) throw new HttpError(400, "A display name is required.", "VALIDATION_ERROR");
   if (typeof password !== "string" || password.length < 8) throw new HttpError(400, "Password must be at least 8 characters.", "VALIDATION_ERROR");
-  const passwordHash = hashPassword(password);
+  const passwordHash = await hashPassword(password);
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -58,8 +59,9 @@ async function login({ username, email, password }) {
   );
   const user = result.rows[0];
   if (!user || !user.password_salt || !user.password_hash) throw new HttpError(401, "Invalid username or password.", "INVALID_CREDENTIALS");
-  const hash = crypto.pbkdf2Sync(password, user.password_salt, 120000, 32, "sha256").toString("hex");
-  if (!crypto.timingSafeEqual(Buffer.from(hash, "hex"), Buffer.from(user.password_hash, "hex"))) throw new HttpError(401, "Invalid username or password.", "INVALID_CREDENTIALS");
+  let valid = false;
+  try { valid = await argon2.verify(user.password_hash, password); } catch {}
+  if (!valid) throw new HttpError(401, "Invalid username or password.", "INVALID_CREDENTIALS");
   const token = createToken();
   await pool.query("INSERT INTO auth_sessions (user_id, token_hash, expires_at) VALUES ($1,$2,$3)", [user.id, tokenHash(token), new Date(Date.now() + config.sessionTtlMs)]);
   delete user.password_hash;
@@ -83,4 +85,9 @@ async function logout(token) {
   if (token) await pool.query("DELETE FROM auth_sessions WHERE token_hash=$1", [tokenHash(token)]);
 }
 
-module.exports = { register, login, authenticate, logout, createToken, tokenHash };
+async function logoutAll(userId) {
+  if (!userId) throw new HttpError(400, "User is required.", "VALIDATION_ERROR");
+  await pool.query("DELETE FROM auth_sessions WHERE user_id=$1", [userId]);
+}
+
+module.exports = { register, login, authenticate, logout, logoutAll, createToken, tokenHash, hashPassword };
