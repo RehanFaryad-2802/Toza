@@ -14,6 +14,7 @@ const firebaseServiceAccountSetting =
 let firebaseServiceAccountPath = "";
 let firebaseCredentialsMissing = "";
 let firebaseInlineCredentials = false;
+let firebaseInlineCredentialsValue = "";
 let firebaseAdminInstalled = true;
 
 try {
@@ -25,6 +26,7 @@ try {
 if (firebaseServiceAccountSetting) {
   if (firebaseServiceAccountSetting.trim().startsWith("{")) {
     firebaseInlineCredentials = true;
+    firebaseInlineCredentialsValue = firebaseServiceAccountSetting.trim();
   } else {
     const resolved = path.resolve(projectRoot, firebaseServiceAccountSetting);
     if (fs.existsSync(resolved)) {
@@ -86,6 +88,8 @@ module.exports = {
   firebaseCredentials: firebaseServiceAccountPath,
   firebaseServiceAccountPath,
   firebaseCredentialsMissing,
+  firebaseInlineCredentials,
+  firebaseInlineCredentialsValue,
   firebaseCredentialsConfigured,
   firebaseAdminInstalled,
   firebaseSetupReason,

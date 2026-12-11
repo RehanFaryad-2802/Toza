@@ -40,8 +40,25 @@ router.post("/firebase", async (req, res, next) => {
     if (!config.firebaseCredentialsConfigured) {
       throw new HttpError(503, `Firebase is not ready: ${config.firebaseSetupReason}`, "PROVIDER_NOT_CONFIGURED");
     }
-    if (!req.body.idToken) throw new HttpError(400, "idToken is required.", "VALIDATION_ERROR");
-    res.status(501).json({ message: "Firebase token verification adapter is not implemented.", code: "NOT_IMPLEMENTED" });
+    const idToken = typeof req.body.idToken === "string" ? req.body.idToken : "";
+    if (!idToken) throw new HttpError(400, "idToken is required.", "VALIDATION_ERROR");
+    try {
+      const decoded = await firebasePhone.verifyIdToken(idToken);
+      if (decoded && decoded.aud && decoded.aud !== config.firebaseProjectId) {
+        throw new HttpError(401, "The Firebase token is from another project.", "FIREBASE_PROJECT_MISMATCH");
+      }
+      res.json(await auth.firebaseLogin(decoded));
+    } catch (error) {
+      if (error instanceof HttpError) throw error;
+      const code = String(error && error.code || "");
+      if (code === "auth/id-token-expired" ||
+          code === "auth/invalid-id-token" ||
+          code === "auth/invalid-argument" ||
+          code === "auth/argument-error") {
+        throw new HttpError(401, "The Firebase token is invalid or expired.", "INVALID_FIREBASE_TOKEN");
+      }
+      throw error;
+    }
   } catch (error) { next(error); }
 });
 

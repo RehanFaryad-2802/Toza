@@ -69,6 +69,40 @@ async function login({ username, email, password }) {
   return { token, user };
 }
 
+async function firebaseLogin(decoded) {
+  const phone = String(decoded && (decoded.phone_number || decoded.phoneNumber) || "").trim();
+  if (!phone) throw new HttpError(401, "No phone number is available in the Firebase token.", "PHONE_NOT_VERIFIED");
+
+  const existing = await pool.query(
+    "SELECT id, username, display_name, email, avatar_url, status, status_message, phone, phone_verified, firebase_uid, created_at FROM users WHERE phone=$1 LIMIT 1",
+    [phone]
+  );
+
+  let user = existing.rows[0];
+  if (!user) {
+    const randomPart = crypto.randomBytes(12).toString("base64url");
+    const created = await pool.query(
+      `INSERT INTO users (username, display_name, phone, phone_verified, firebase_uid, status)
+       VALUES ($1,$2,$3,true,$4,'needs_profile')
+       RETURNING id, username, display_name, email, avatar_url, status, status_message, phone, phone_verified, firebase_uid, created_at`,
+      [`phone_${randomPart}`, "Phone User", phone, String(decoded.uid || "")]
+    );
+    user = created.rows[0];
+  } else {
+    await pool.query(
+      "UPDATE users SET phone_verified=true, firebase_uid=COALESCE(firebase_uid,$2), updated_at=CURRENT_TIMESTAMP WHERE id=$1",
+      [user.id, String(decoded.uid || "")]
+    );
+  }
+
+  const sessionToken = createToken();
+  await pool.query(
+    "INSERT INTO auth_sessions (user_id, token_hash, expires_at) VALUES ($1,$2,$3)",
+    [user.id, tokenHash(sessionToken), new Date(Date.now() + config.sessionTtlMs)]
+  );
+  return { userId: user.id, status: user.status, sessionToken };
+}
+
 async function authenticate(token) {
   if (!token) throw new HttpError(401, "Authentication is required.", "UNAUTHORIZED");
   const result = await pool.query(
@@ -90,4 +124,4 @@ async function logoutAll(userId) {
   await pool.query("DELETE FROM auth_sessions WHERE user_id=$1", [userId]);
 }
 
-module.exports = { register, login, authenticate, logout, logoutAll, createToken, tokenHash, hashPassword };
+module.exports = { register, login, firebaseLogin, authenticate, logout, logoutAll, createToken, tokenHash, hashPassword };
