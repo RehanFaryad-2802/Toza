@@ -38,10 +38,7 @@ router.post("/logout", requireAuth, async (req, res, next) => {
 router.post("/firebase", async (req, res, next) => {
   try {
     if (!config.firebaseCredentialsConfigured) {
-      const detail = config.firebaseCredentialsMissing
-        ? `Firebase service account file not found: ${config.firebaseCredentialsMissing}`
-        : "Firebase credentials are not configured.";
-      throw new HttpError(503, detail, "PROVIDER_NOT_CONFIGURED");
+      throw new HttpError(503, `Firebase is not ready: ${config.firebaseSetupReason}`, "PROVIDER_NOT_CONFIGURED");
     }
     if (!req.body.idToken) throw new HttpError(400, "idToken is required.", "VALIDATION_ERROR");
     res.status(501).json({ message: "Firebase token verification adapter is not implemented.", code: "NOT_IMPLEMENTED" });
@@ -52,6 +49,9 @@ router.post("/phone-code", async (req, res, next) => {
   try {
     const phone = normalizePhone(req.body.phone);
     if (!phone) throw new HttpError(400, "A phone number is required.", "VALIDATION_ERROR");
+    if (!config.firebaseCredentialsConfigured) {
+      throw new HttpError(503, `Firebase is not ready: ${config.firebaseSetupReason}`, "PROVIDER_NOT_CONFIGURED");
+    }
     const existing = await pool.query("SELECT id FROM users WHERE phone=$1 LIMIT 1", [phone]);
     if (existing.rows[0]) {
       throw new HttpError(409, "This number is already registered. Log in or use Forgot password.", "PHONE_REGISTERED");

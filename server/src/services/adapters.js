@@ -5,9 +5,7 @@ const firebasePush = {
   configured: config.firebaseCredentialsConfigured,
   async send(_message) {
     if (!this.configured) {
-      const detail = config.firebaseCredentialsMissing
-        ? `Firebase service account file not found: ${config.firebaseCredentialsMissing}`
-        : "Firebase push notifications are not configured.";
+      const detail = `Firebase is not ready: ${config.firebaseSetupReason}`;
       throw new HttpError(503, detail, "PROVIDER_NOT_CONFIGURED");
     }
   }
@@ -26,19 +24,15 @@ const r2Storage = {
 const firebasePhone = {
   configured: config.firebaseCredentialsConfigured,
   async verifyIdToken(_idToken) {
-    if (!this.configured) {
-      const detail = config.firebaseCredentialsMissing
-        ? `Firebase service account file not found: ${config.firebaseCredentialsMissing}`
-        : "Firebase phone verification is not configured.";
+    if (!config.firebaseCredentialsConfigured) {
+      const detail = `Firebase is not ready: ${config.firebaseSetupReason}`;
       throw new HttpError(503, detail, "PROVIDER_NOT_CONFIGURED");
     }
     throw new HttpError(501, "Firebase phone verification is not implemented.", "NOT_IMPLEMENTED");
   },
   async sendCode(_phone) {
-    if (!this.configured) {
-      const detail = config.firebaseCredentialsMissing
-        ? `Firebase service account file not found: ${config.firebaseCredentialsMissing}`
-        : "Firebase SMS is not configured.";
+    if (!config.firebaseCredentialsConfigured) {
+      const detail = `Firebase is not ready: ${config.firebaseSetupReason}`;
       throw new HttpError(503, detail, "PROVIDER_NOT_CONFIGURED");
     }
   }

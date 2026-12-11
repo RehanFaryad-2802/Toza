@@ -203,4 +203,37 @@ test("root env config reports Firebase credentials as configured", () => {
   const adapters = require("../src/services/adapters");
   assert.equal(config.firebaseCredentialsConfigured, true);
   assert.equal(adapters.firebasePhone.configured, true);
+  assert.equal(config.firebaseAdminInstalled, true);
+  assert.equal(config.firebaseSetupReason, "");
+  assert.equal(config.firebaseServiceAccountPath.endsWith("server\\firebase-service-account.json") || config.firebaseServiceAccountPath.endsWith("server/firebase-service-account.json"), true);
+});
+
+test("phone-code route uses the shared Firebase setup reason", async () => {
+  const originalAuthenticate = auth.authenticate;
+  const originalQuery = pool.query;
+  const adapters = require("../src/services/adapters");
+  const originalConfigured = adapters.firebasePhone.configured;
+  const config = require("../src/config");
+  const originalReason = config.firebaseSetupReason;
+  const originalFirebaseConfigured = config.firebaseCredentialsConfigured;
+  try {
+    adapters.firebasePhone.configured = false;
+    config.firebaseCredentialsConfigured = false;
+    config.firebaseSetupReason = "project ID missing";
+    pool.query = async (sql) => sql.includes("FROM users") ? { rows: [] } : { rows: [] };
+    delete require.cache[require.resolve("../src/routes/auth")];
+    delete require.cache[require.resolve("../src/app")];
+    const freshCreateApp = require("../src/app");
+    const response = await request(freshCreateApp())
+      .post("/auth/phone-code")
+      .send({ phone: "+15551234567" });
+    assert.equal(response.status, 503);
+    assert.equal(response.body.message, "Firebase is not ready: project ID missing");
+  } finally {
+    auth.authenticate = originalAuthenticate;
+    pool.query = originalQuery;
+    adapters.firebasePhone.configured = originalConfigured;
+    config.firebaseSetupReason = originalReason;
+    config.firebaseCredentialsConfigured = originalFirebaseConfigured;
+  }
 });

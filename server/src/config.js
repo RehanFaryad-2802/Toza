@@ -14,6 +14,13 @@ const firebaseServiceAccountSetting =
 let firebaseServiceAccountPath = "";
 let firebaseCredentialsMissing = "";
 let firebaseInlineCredentials = false;
+let firebaseAdminInstalled = true;
+
+try {
+  require.resolve("firebase-admin");
+} catch {
+  firebaseAdminInstalled = false;
+}
 
 if (firebaseServiceAccountSetting) {
   if (firebaseServiceAccountSetting.trim().startsWith("{")) {
@@ -29,13 +36,38 @@ if (firebaseServiceAccountSetting) {
 }
 
 const firebaseCredentialsConfigured =
-  Boolean(firebaseProjectId && (firebaseServiceAccountPath || firebaseInlineCredentials));
+  firebaseAdminInstalled &&
+  Boolean(firebaseProjectId) &&
+  Boolean(firebaseServiceAccountPath || firebaseInlineCredentials);
 
-if (firebaseCredentialsConfigured) {
-  console.log(`Firebase credentials loaded for project ${firebaseProjectId}`);
+let firebaseSetupReason = "";
+if (!firebaseAdminInstalled) {
+  firebaseSetupReason = "package missing";
+} else if (!firebaseProjectId) {
+  firebaseSetupReason = "project ID missing";
+} else if (!firebaseServiceAccountPath && firebaseInlineCredentials) {
+  firebaseSetupReason = "";
 } else if (firebaseCredentialsMissing) {
-  console.log(firebaseCredentialsMissing);
+  firebaseSetupReason = `key file not found at ${firebaseCredentialsMissing}`;
+} else if (!firebaseServiceAccountPath) {
+  const expectedPath = firebaseServiceAccountSetting
+    ? path.resolve(projectRoot, firebaseServiceAccountSetting)
+    : path.join(projectRoot, "server", "firebase-service-account.json");
+  firebaseSetupReason = `key file not found at ${expectedPath}`;
 }
+
+const firebaseKeyStatus = firebaseServiceAccountPath
+  ? `found at ${firebaseServiceAccountPath}`
+  : firebaseCredentialsMissing
+    ? `not found at ${firebaseCredentialsMissing}`
+    : firebaseInlineCredentials
+      ? "inline credentials found"
+      : `not found at ${firebaseServiceAccountSetting ? path.resolve(projectRoot, firebaseServiceAccountSetting) : path.join(projectRoot, "server", "firebase-service-account.json")}`;
+
+console.log(
+  `Firebase setup: firebase-admin=${firebaseAdminInstalled ? "installed" : "missing"}, ` +
+  `key file=${firebaseKeyStatus}, project ID=${firebaseProjectId ? "read" : "missing"}`
+);
 
 function positiveInteger(value, fallback) {
   const number = Number.parseInt(value, 10);
@@ -55,6 +87,8 @@ module.exports = {
   firebaseServiceAccountPath,
   firebaseCredentialsMissing,
   firebaseCredentialsConfigured,
+  firebaseAdminInstalled,
+  firebaseSetupReason,
   r2AccountId: process.env.R2_ACCOUNT_ID || "",
   r2Bucket: process.env.R2_BUCKET || "",
   r2AccessKeyId: process.env.R2_ACCESS_KEY_ID || "",

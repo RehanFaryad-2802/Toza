@@ -13,15 +13,20 @@ test("protected routes return unauthorized without a bearer token", async () => 
 
 test("Firebase adapter fails clearly when credentials are absent", async () => {
   const originalConfigured = config.firebaseCredentialsConfigured;
+  const originalReason = config.firebaseSetupReason;
   try {
     config.firebaseCredentialsConfigured = false;
-    config.firebaseCredentialsMissing = "";
+    config.firebaseSetupReason = "project ID missing";
+    const adapters = require("../src/services/adapters");
+    adapters.firebasePhone.configured = false;
     const app = createApp();
     const response = await request(app).post("/auth/firebase").send({ idToken: "test" });
     assert.equal(response.status, 503);
     assert.equal(response.body.code, "PROVIDER_NOT_CONFIGURED");
+    assert.equal(response.body.message, "Firebase is not ready: project ID missing");
   } finally {
     config.firebaseCredentialsConfigured = originalConfigured;
+    config.firebaseSetupReason = originalReason;
   }
 });
 
