@@ -36,11 +36,17 @@ function setupSocket(httpServer) {
 
     socket.on("typing", (payload = {}) => {
       if (payload.conversationId) {
-        socket.to(`conversation:${payload.conversationId}`).emit("typing", {
-          conversationId: payload.conversationId,
-          userId: socket.user.id,
-          isTyping: Boolean(payload.isTyping)
-        });
+        pool.query(
+          "SELECT 1 FROM conversation_members WHERE conversation_id=$1 AND user_id=$2",
+          [payload.conversationId, socket.user.id]
+        ).then((membership) => {
+          if (!membership.rows[0]) return;
+          socket.to(`conversation:${payload.conversationId}`).emit("typing", {
+            conversationId: payload.conversationId,
+            userId: socket.user.id,
+            isTyping: Boolean(payload.isTyping)
+          });
+        }).catch(() => {});
       }
     });
 
