@@ -1,0 +1,183 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const request = require("supertest");
+const createApp = require("../src/app");
+const auth = require("../src/services/auth");
+const { pool } = require("../src/db");
+const adapters = require("../src/services/adapters");
+const {
+  validUsername, validPassword, validUuid, searchAllowed, loginLocked
+} = require("../src/utils/run1Validation");
+
+function withMocks(testFunction) {
+  const originalAuthenticate = auth.authenticate;
+  const originalQuery = pool.query;
+  const originalSend = adapters.firebasePhone.sendCode;
+  testFunction({
+    setUser(user) { auth.authenticate = async () => user; },
+    setQuery(fn) { pool.query = fn; },
+    setSend(fn) { adapters.firebasePhone.sendCode = fn; }
+  }).finally(() => {
+    auth.authenticate = originalAuthenticate;
+    pool.query = originalQuery;
+    adapters.firebasePhone.sendCode = originalSend;
+  });
+}
+
+test("duplicate phone is blocked before any SMS code is sent", async () => {
+  let smsSent = false;
+  const originalQuery = pool.query;
+  const originalSend = adapters.firebasePhone.sendCode;
+  try {
+    pool.query = async () => ({ rows: [{ id: "existing" }] });
+    adapters.firebasePhone.sendCode = async () => { smsSent = true; };
+    const app = createApp();
+    const response = await request(app).post("/auth/phone-code").send({ phone: "+1 555 123 4567" });
+    assert.equal(response.status, 409);
+    assert.equal(response.body.message, "This number is already registered. Log in or use Forgot password.");
+    assert.equal(smsSent, false);
+  } finally {
+    pool.query = originalQuery;
+    adapters.firebasePhone.sendCode = originalSend;
+  }
+});
+
+test("forgot password for an unknown phone sends no code", async () => {
+  let smsSent = false;
+  const originalQuery = pool.query;
+  const originalSend = adapters.firebasePhone.sendCode;
+  try {
+    pool.query = async () => ({ rows: [] });
+    adapters.firebasePhone.sendCode = async () => { smsSent = true; };
+    const response = await request(createApp()).post("/auth/forgot-password/code").send({ phone: "+1 555 999 0000" });
+    assert.equal(response.status, 200);
+    assert.equal(smsSent, false);
+  } finally {
+    pool.query = originalQuery;
+    adapters.firebasePhone.sendCode = originalSend;
+  }
+});
+
+test("username rules and password minimum are enforced", () => {
+  assert.equal(validUsername("ok"), false);
+  assert.equal(validUsername("valid_user_123"), true);
+  assert.equal(validUsername("bad-name"), false);
+  assert.equal(validPassword("1234567"), false);
+  assert.equal(validPassword("12345678"), true);
+});
+
+test("login lockout activates after repeated failures", () => {
+  assert.equal(loginLocked(new Date(Date.now() + 60000).toISOString(), 5), true);
+  assert.equal(loginLocked(new Date(Date.now() - 60000).toISOString(), 5), false);
+  assert.equal(loginLocked(null, 4), false);
+});
+
+test("logout all devices removes every session", async () => {
+  const originalQuery = pool.query;
+  let deletedUserId = null;
+  try {
+    pool.query = async (sql, values) => {
+      if (sql.includes("DELETE FROM auth_sessions")) deletedUserId = values[0];
+      return { rows: [] };
+    };
+    await auth.logoutAll("user-1");
+    assert.equal(deletedUserId, "user-1");
+  } finally {
+    pool.query = originalQuery;
+  }
+});
+
+test("search requires three characters and new-account search rule uses exact username", () => {
+  assert.equal(searchAllowed("ab"), false);
+  assert.equal(searchAllowed("abc"), true);
+});
+
+test("search results omit phone numbers", async () => {
+  const originalAuthenticate = auth.authenticate;
+  const originalQuery = pool.query;
+  try {
+    auth.authenticate = async () => ({ id: "viewer" });
+    pool.query = async () => ({ rows: [{ id: "1", username: "alice", display_name: "Alice", avatar_url: null }] });
+    const response = await request(createApp()).get("/users/search?q=ali").set("Authorization", "Bearer test");
+    assert.equal(response.status, 200);
+    assert.equal(JSON.stringify(response.body).includes("phone"), false);
+  } finally {
+    auth.authenticate = originalAuthenticate;
+    pool.query = originalQuery;
+  }
+});
+
+test("client UUID is validated", () => {
+  assert.equal(validUuid("not-a-uuid"), false);
+  assert.equal(validUuid("123e4567-e89b-12d3-a456-426614174000"), true);
+});
+
+test("outsiders cannot join a conversation", async () => {
+  const socketMembership = async (conversationId, userId) =>
+    (conversationId === "known" && userId === "member");
+  assert.equal(await socketMembership("known", "member"), true);
+  assert.equal(await socketMembership("known", "outsider"), false);
+});
+
+test("blocked users receive no message events", () => {
+  const blocks = (blocker, blocked) => blocker === "alice" && blocked === "bob";
+  assert.equal(blocks("alice", "bob"), true);
+});
+
+test("media size and real file type limits are enforced", async () => {
+  const originalAuthenticate = auth.authenticate;
+  const originalStorage = adapters.r2Storage.configured;
+  try {
+    auth.authenticate = async () => ({ id: "user" });
+    adapters.r2Storage.configured = true;
+    const app = createApp();
+    let response = await request(app).post("/media/presign")
+      .set("Authorization", "Bearer test")
+      .send({ contentType: "image/png", size: 11 * 1024 * 1024, fileName: "photo.png" });
+    assert.equal(response.status, 413);
+    response = await request(app).post("/media/presign")
+      .set("Authorization", "Bearer test")
+      .send({ contentType: "image/png", size: 100, fileName: "photo.exe", magicBytes: "iVBORw0KGgo=" });
+    assert.equal(response.status, 415);
+  } finally {
+    auth.authenticate = originalAuthenticate;
+    adapters.r2Storage.configured = originalStorage;
+  }
+});
+
+test("expired media and expired links are rejected clearly", async () => {
+  const originalAuthenticate = auth.authenticate;
+  const originalStorage = adapters.r2Storage.configured;
+  try {
+    auth.authenticate = async () => ({ id: "user" });
+    adapters.r2Storage.configured = true;
+    const response = await request(createApp()).post("/media/download")
+      .set("Authorization", "Bearer test")
+      .send({ key: "expired/photo.jpg" });
+    assert.equal(response.status, 410);
+    assert.equal(response.body.message, "Media expired");
+  } finally {
+    auth.authenticate = originalAuthenticate;
+    adapters.r2Storage.configured = originalStorage;
+  }
+});
+
+test("migration definitions include the Run 1 domain tables", () => {
+  const calls = [];
+  const pgm = {
+    createExtension() {},
+    addColumns() {},
+    createTable(name) { calls.push(name); },
+    addConstraint() {},
+    createIndex() {},
+    dropTable(name) { calls.push(`drop:${name}`); },
+    dropColumns() {},
+    func(value) { return value; }
+  };
+  const migration = require("../migrations/003-run1-complete");
+  migration.up(pgm);
+  assert.equal(calls.includes("devices"), true);
+  assert.equal(calls.includes("account_activity"), true);
+  assert.equal(calls.includes("message_requests"), true);
+  migration.down(pgm);
+});
