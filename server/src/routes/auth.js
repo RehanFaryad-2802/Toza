@@ -57,6 +57,17 @@ router.post("/firebase", async (req, res, next) => {
           code === "auth/argument-error") {
         throw new HttpError(401, "The Firebase token is invalid or expired.", "INVALID_FIREBASE_TOKEN");
       }
+      if (code === "ENOTFOUND" || code === "ETIMEDOUT" || code === "ECONNRESET" ||
+          code === "ECONNREFUSED" || code === "EAI_AGAIN" || code === "UND_ERR_CONNECT_TIMEOUT" ||
+          code.includes("unavailable") || code.includes("network") || code.includes("deadline")) {
+        const networkError = new HttpError(
+          503,
+          `Firebase is unreachable. Cause: ${code}.`,
+          "FIREBASE_UNREACHABLE"
+        );
+        networkError.firebaseErrorCode = code;
+        throw networkError;
+      }
       throw error;
     }
   } catch (error) { next(error); }

@@ -7,7 +7,8 @@ function log(level, fields) {
     requestId: fields.requestId || null,
     route: fields.route || null,
     status: fields.status || null,
-    duration: fields.duration || null
+    duration: fields.duration || null,
+    ...(fields.errorCode ? { errorCode: fields.errorCode } : {})
   };
 
   if (level === "error") {

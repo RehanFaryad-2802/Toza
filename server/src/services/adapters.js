@@ -1,30 +1,68 @@
 const config = require("../config");
 const HttpError = require("../utils/httpError");
+const https = require("https");
 let firebaseAdmin;
 let firebaseApp;
+const FIREBASE_VERIFY_TIMEOUT_MS = 10000;
 
 function getFirebaseAdmin() {
   if (firebaseAdmin) return firebaseAdmin;
-  firebaseAdmin = require("firebase-admin");
+  const appModule = require("firebase-admin/app");
+  const authModule = require("firebase-admin/auth");
+  firebaseAdmin = {
+    apps: appModule.getApps(),
+    app: appModule.getApp,
+    initializeApp: appModule.initializeApp,
+    cert: appModule.cert,
+    getAuth: authModule.getAuth
+  };
   return firebaseAdmin;
 }
 
 function initializeFirebaseAdmin() {
   if (firebaseApp) return firebaseApp;
   const admin = getFirebaseAdmin();
-  if (admin.apps && admin.apps.length) {
+  if (firebaseAdmin.apps && firebaseAdmin.apps.length) {
     firebaseApp = admin.app();
     return firebaseApp;
   }
 
   let credential;
   if (config.firebaseInlineCredentials) {
-    credential = admin.credential.cert(JSON.parse(config.firebaseInlineCredentialsValue));
+    credential = admin.cert(JSON.parse(config.firebaseInlineCredentialsValue));
   } else {
-    credential = admin.credential.cert(config.firebaseServiceAccountPath);
+    credential = admin.cert(config.firebaseServiceAccountPath);
   }
-  firebaseApp = admin.initializeApp({ credential });
+  firebaseApp = admin.initializeApp({
+    credential,
+    projectId: config.firebaseProjectId,
+    httpAgent: new https.Agent({
+      keepAlive: true,
+      timeout: FIREBASE_VERIFY_TIMEOUT_MS
+    })
+  });
   return firebaseApp;
+}
+
+function networkCause(error) {
+  const code = String(error && (error.cause && error.cause.code || error.errno || error.code) || "").trim();
+  if (code) return code;
+  if (error && typeof error.message === "string" && error.message.trim()) {
+    return error.message.trim().slice(0, 200);
+  }
+  if (error && error.name) return error.name;
+  return "UNKNOWN_NETWORK_ERROR";
+}
+
+function firebaseNetworkError(error) {
+  const causeCode = networkCause(error);
+  const httpError = new HttpError(
+    503,
+    `Firebase is unreachable. Cause: ${causeCode}.`,
+    "FIREBASE_UNREACHABLE"
+  );
+  httpError.firebaseErrorCode = causeCode;
+  return httpError;
 }
 
 const firebasePush = {
@@ -62,7 +100,19 @@ const firebasePhone = {
     try {
       const admin = getFirebaseAdmin();
       initializeFirebaseAdmin();
-      decoded = await admin.auth().verifyIdToken(idToken);
+      let timeout;
+      const timeoutError = new Error("Firebase token verification timed out");
+      timeoutError.code = "ETIMEDOUT";
+      const verification = admin.getAuth(firebaseApp).verifyIdToken(idToken);
+      const timeoutPromise = new Promise((_, reject) => {
+        timeout = setTimeout(() => reject(timeoutError), FIREBASE_VERIFY_TIMEOUT_MS);
+        timeout.unref();
+      });
+      try {
+        decoded = await Promise.race([verification, timeoutPromise]);
+      } finally {
+        clearTimeout(timeout);
+      }
     } catch (error) {
       const code = String(error && error.code || "");
       if (code === "auth/id-token-expired" ||
@@ -75,9 +125,9 @@ const firebasePhone = {
         throw new HttpError(401, "The Firebase account is disabled.", "INVALID_FIREBASE_TOKEN");
       }
       if (code.includes("unavailable") || code.includes("network") || code.includes("deadline")) {
-        throw new HttpError(503, "Firebase is unreachable.", "FIREBASE_UNREACHABLE");
+        throw firebaseNetworkError(error);
       }
-      throw new HttpError(503, "Firebase is unreachable.", "FIREBASE_UNREACHABLE");
+      throw firebaseNetworkError(error);
     }
 
     if (!decoded || decoded.aud !== config.firebaseProjectId) {

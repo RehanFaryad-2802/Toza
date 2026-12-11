@@ -8,8 +8,9 @@ function errorHandler(error, req, res, next) {
   logger.error({
     requestId: res.locals.requestId,
     route: req.originalUrl,
-    status: 500,
-    duration: Math.round(duration * 100) / 100
+    status: error.status && error.status >= 400 && error.status < 600 ? error.status : 500,
+    duration: Math.round(duration * 100) / 100,
+    errorCode: error.firebaseErrorCode || null
   });
 
   const status = error.status && error.status >= 400 && error.status < 600 ? error.status : 500;

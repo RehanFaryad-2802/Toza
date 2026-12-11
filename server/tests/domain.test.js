@@ -126,6 +126,30 @@ test("Firebase phone token rejects another project with 401", async () => {
   }
 });
 
+test("Firebase network errors expose the underlying cause in the reply", async () => {
+  const originalVerify = adapters.firebasePhone.verifyIdToken;
+  const originalConfigConfigured = config.firebaseCredentialsConfigured;
+  try {
+    config.firebaseCredentialsConfigured = true;
+    adapters.firebasePhone.verifyIdToken = async () => {
+      const error = new Error("socket closed");
+      error.code = "ECONNRESET";
+      throw error;
+    };
+
+    const response = await request(createApp())
+      .post("/auth/firebase")
+      .send({ idToken: "network-test-token" });
+
+    assert.equal(response.status, 503);
+    assert.equal(response.body.code, "FIREBASE_UNREACHABLE");
+    assert.match(response.body.message, /ECONNRESET/);
+  } finally {
+    adapters.firebasePhone.verifyIdToken = originalVerify;
+    config.firebaseCredentialsConfigured = originalConfigConfigured;
+  }
+});
+
 test("repeat Firebase phone login returns the same user", async () => {
   const originalVerify = adapters.firebasePhone.verifyIdToken;
   const originalConfigured = adapters.firebasePhone.configured;
