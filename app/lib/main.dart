@@ -1,8 +1,15 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:firebase_core/firebase_core.dart';
 
 import 'screens.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  try {
+    await Firebase.initializeApp();
+  } catch (_) {
+    debugPrint('step=firebase-init-failed');
+  }
   runApp(const TazoApp());
 }
 

@@ -1,3 +1,7 @@
+import 'dart:io' show Platform;
+
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -6,6 +10,37 @@ import '../api_client.dart';
 import '../error_banner.dart';
 
 const countryCodes = <String>['+1', '+44', '+92', '+971', '+966'];
+
+String phoneAuthFailureMessage(Object error) {
+  if (error is FirebaseAuthException) {
+    switch (error.code) {
+      case 'invalid-verification-code':
+      case 'invalid-sms-code':
+        return 'The code is wrong. Check the 6-digit code and try again.';
+      case 'session-expired':
+      case 'code-expired':
+        return 'The code has expired. Request a new code.';
+      case 'too-many-requests':
+        return 'Too many tries. Wait and try again later.';
+      case 'network-request-failed':
+        return 'The network is down. Check your connection and try again.';
+      case 'invalid-credential':
+        return 'The code could not be confirmed. Request a new code.';
+      default:
+        return 'Phone sign-in failed. Check the code and try again.';
+    }
+  }
+  if (error is ApiException &&
+      (error.message.contains('invalid or expired') ||
+          error.message.contains('token') ||
+          error.message.contains('token verification'))) {
+    return 'The Firebase token was rejected. Request a new code.';
+  }
+  if (error is ApiException) {
+    return error.message;
+  }
+  return 'Phone sign-in failed. Check your network and try again.';
+}
 
 class PhoneEntryScreen extends StatefulWidget {
   const PhoneEntryScreen({super.key, this.api, this.storage});
@@ -28,6 +63,50 @@ class _PhoneEntryScreenState extends State<PhoneEntryScreen> {
     super.dispose();
   }
 
+  Future<void> _confirmCredential(
+    PhoneAuthCredential credential,
+    String phone,
+  ) async {
+    try {
+      debugPrint('step=confirm-phone-code');
+      final result = await FirebaseAuth.instance.signInWithCredential(
+        credential,
+      );
+      final user = result.user;
+      if (user == null) {
+        throw FirebaseAuthException(
+          code: 'invalid-credential',
+          message: 'Firebase did not return a confirmed user.',
+        );
+      }
+      debugPrint('step=get-phone-id-token');
+      final idToken = await user.getIdToken();
+      if (idToken == null || idToken.isEmpty) {
+        throw FirebaseAuthException(
+          code: 'invalid-credential',
+          message: 'Firebase did not return an ID token.',
+        );
+      }
+      debugPrint('step=send-phone-id-token-to-server');
+      await (widget.api ?? ApiClient()).post('/auth/firebase', {
+        'idToken': idToken,
+      });
+      if (!mounted) return;
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => AccountSetupScreen(
+            phone: phone,
+            api: widget.api,
+            storage: widget.storage,
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = phoneAuthFailureMessage(error));
+    }
+  }
+
   Future<void> _sendCode() async {
     final digits = _number.text.replaceAll(RegExp(r'\D'), '');
     if (digits.isEmpty) {
@@ -40,21 +119,69 @@ class _PhoneEntryScreenState extends State<PhoneEntryScreen> {
       _loading = true;
     });
     try {
+      debugPrint('step=request-phone-code');
       await (widget.api ?? ApiClient()).post('/auth/phone-code', {
         'phone': '$_countryCode$digits',
       });
       if (!mounted) return;
-      Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => CodeEntryScreen(
-            phone: '$_countryCode$digits',
-            api: widget.api,
-            storage: widget.storage,
+
+      if (Platform.isWindows) {
+        debugPrint('step=windows-phone-sign-in-unavailable');
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => CodeEntryScreen(
+              phone: '$_countryCode$digits',
+              api: widget.api,
+              storage: widget.storage,
+              windowsPhoneSignInUnavailable: true,
+            ),
           ),
-        ),
+        );
+        return;
+      }
+
+      if (Firebase.apps.isEmpty) {
+        setState(
+          () =>
+              _error = 'Phone sign-in is not configured for this Android app.',
+        );
+        return;
+      }
+
+      debugPrint('step=start-firebase-phone-verification');
+      await FirebaseAuth.instance.verifyPhoneNumber(
+        phoneNumber: '$_countryCode$digits',
+        verificationCompleted: (credential) async {
+          debugPrint('step=firebase-verification-completed');
+          await _confirmCredential(credential, '$_countryCode$digits');
+        },
+        verificationFailed: (error) {
+          if (!mounted) return;
+          setState(() => _error = phoneAuthFailureMessage(error));
+        },
+        codeSent: (verificationId, resendToken) {
+          if (!mounted) return;
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => CodeEntryScreen(
+                phone: '$_countryCode$digits',
+                api: widget.api,
+                storage: widget.storage,
+                verificationId: verificationId,
+              ),
+            ),
+          );
+        },
+        codeAutoRetrievalTimeout: (_) {
+          debugPrint('step=firebase-code-auto-retrieval-timeout');
+        },
       );
     } catch (error) {
-      setState(() => _error = error.toString());
+      if (error is StateError) {
+        setState(() => _error = error.message.toString());
+      } else {
+        setState(() => _error = phoneAuthFailureMessage(error));
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -155,10 +282,14 @@ class CodeEntryScreen extends StatefulWidget {
     required this.phone,
     this.api,
     this.storage,
+    this.verificationId,
+    this.windowsPhoneSignInUnavailable = false,
   });
   final String phone;
   final ApiClient? api;
   final FlutterSecureStorage? storage;
+  final String? verificationId;
+  final bool windowsPhoneSignInUnavailable;
 
   @override
   State<CodeEntryScreen> createState() => _CodeEntryScreenState();
@@ -186,9 +317,45 @@ class _CodeEntryScreenState extends State<CodeEntryScreen> {
       _loading = true;
     });
     try {
+      if (widget.windowsPhoneSignInUnavailable) {
+        throw StateError(
+          'Windows does not support Firebase phone sign-in. Use the Android app route.',
+        );
+      }
+      if (widget.verificationId == null || widget.verificationId!.isEmpty) {
+        throw StateError(
+          'Phone confirmation is unavailable. Request a new code on Android.',
+        );
+      }
+
+      debugPrint('step=confirm-phone-code');
+      final credential = PhoneAuthProvider.credential(
+        verificationId: widget.verificationId!,
+        smsCode: _code.text,
+      );
+      final result = await FirebaseAuth.instance.signInWithCredential(
+        credential,
+      );
+      final user = result.user;
+      if (user == null) {
+        throw FirebaseAuthException(
+          code: 'invalid-credential',
+          message: 'Firebase did not return a confirmed user.',
+        );
+      }
+
+      debugPrint('step=get-phone-id-token');
+      final idToken = await user.getIdToken();
+      if (idToken == null || idToken.isEmpty) {
+        throw FirebaseAuthException(
+          code: 'invalid-credential',
+          message: 'Firebase did not return an ID token.',
+        );
+      }
+
+      debugPrint('step=send-phone-id-token-to-server');
       await (widget.api ?? ApiClient()).post('/auth/firebase', {
-        'idToken': _code.text,
-        'phone': widget.phone,
+        'idToken': idToken,
       });
       if (!mounted) return;
       Navigator.of(context).push(
@@ -201,7 +368,11 @@ class _CodeEntryScreenState extends State<CodeEntryScreen> {
         ),
       );
     } catch (error) {
-      setState(() => _error = error.toString());
+      if (error is StateError) {
+        setState(() => _error = error.message.toString());
+      } else {
+        setState(() => _error = phoneAuthFailureMessage(error));
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }

@@ -30,6 +30,31 @@ void main() {
     expect(find.text('Enter the 6-digit code.'), findsOneWidget);
   });
 
+  testWidgets('Windows phone verification explains unsupported sign-in', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: CodeEntryScreen(
+          phone: '+15551234567',
+          windowsPhoneSignInUnavailable: true,
+        ),
+      ),
+    );
+    await tester.enterText(
+      find.byKey(const Key('verification-code')),
+      '123456',
+    );
+    await tester.tap(find.byKey(const Key('verify-code')));
+    await tester.pump();
+    expect(
+      find.text(
+        'Windows does not support Firebase phone sign-in. Use the Android app route.',
+      ),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('account setup validates a short password', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(home: AccountSetupScreen(phone: '+15551234567')),
