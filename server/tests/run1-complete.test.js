@@ -181,3 +181,26 @@ test("migration definitions include the Run 1 domain tables", () => {
   assert.equal(calls.includes("message_requests"), true);
   migration.down(pgm);
 });
+
+test("root env config reports Firebase credentials as configured", () => {
+  const fs = require("fs");
+  const path = require("path");
+  const dotenv = require("dotenv");
+  const projectRoot = path.resolve(__dirname, "..", "..");
+  dotenv.config({ path: path.join(projectRoot, ".env") });
+
+  const serviceAccountSetting =
+    process.env.FIREBASE_SERVICE_ACCOUNT_PATH ||
+    process.env.FIREBASE_CREDENTIALS ||
+    "";
+  const resolved = path.resolve(projectRoot, serviceAccountSetting);
+  assert.equal(process.env.FIREBASE_PROJECT_ID, "tazo-ca83e");
+  assert.equal(fs.existsSync(resolved), true);
+
+  delete require.cache[require.resolve("../src/config")];
+  delete require.cache[require.resolve("../src/services/adapters")];
+  const config = require("../src/config");
+  const adapters = require("../src/services/adapters");
+  assert.equal(config.firebaseCredentialsConfigured, true);
+  assert.equal(adapters.firebasePhone.configured, true);
+});

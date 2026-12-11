@@ -37,8 +37,11 @@ router.post("/logout", requireAuth, async (req, res, next) => {
 
 router.post("/firebase", async (req, res, next) => {
   try {
-    if (!config.firebaseCredentials || !config.firebaseProjectId) {
-      throw new HttpError(503, "Firebase authentication is not configured.", "PROVIDER_NOT_CONFIGURED");
+    if (!config.firebaseCredentialsConfigured) {
+      const detail = config.firebaseCredentialsMissing
+        ? `Firebase service account file not found: ${config.firebaseCredentialsMissing}`
+        : "Firebase credentials are not configured.";
+      throw new HttpError(503, detail, "PROVIDER_NOT_CONFIGURED");
     }
     if (!req.body.idToken) throw new HttpError(400, "idToken is required.", "VALIDATION_ERROR");
     res.status(501).json({ message: "Firebase token verification adapter is not implemented.", code: "NOT_IMPLEMENTED" });
