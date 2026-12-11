@@ -31,7 +31,9 @@ dependencies:
   flutter:
     sdk: flutter
 
-  material_ui: any
+  flutter_secure_storage: ^11.2.0
+  http: ^1.7.0
+  material_ui: ^1.13.0
 dev_dependencies:
   flutter_test:
     sdk: flutter
