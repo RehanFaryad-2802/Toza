@@ -2,3 +2,10 @@
 node_modules/
 npm-debug.log*
 coverage/
+app/build/
+app/.dart_tool/
+app/android/local.properties
+*.iml
+node_modules/
+server/.env
+*service-account*.json
