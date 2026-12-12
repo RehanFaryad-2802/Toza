@@ -107,6 +107,41 @@ test("search results omit phone numbers", async () => {
   }
 });
 
+test("conversations route returns conversations for the logged-in user", async () => {
+  const originalAuthenticate = auth.authenticate;
+  const originalQuery = pool.query;
+  try {
+    auth.authenticate = async () => ({ id: "viewer-user" });
+    let queriedUserId = null;
+    pool.query = async (sql, values) => {
+      queriedUserId = values[0];
+      return {
+        rows: [{
+          id: "conversation-1",
+          type: "group",
+          title: "Family",
+          role: "member"
+        }]
+      };
+    };
+    const response = await request(createApp())
+      .get("/conversations")
+      .set("Authorization", "Bearer test");
+
+    assert.equal(response.status, 200);
+    assert.equal(queriedUserId, "viewer-user");
+    assert.deepEqual(response.body.conversations, [{
+      id: "conversation-1",
+      type: "group",
+      title: "Family",
+      role: "member"
+    }]);
+  } finally {
+    auth.authenticate = originalAuthenticate;
+    pool.query = originalQuery;
+  }
+});
+
 test("client UUID is validated", () => {
   assert.equal(validUuid("not-a-uuid"), false);
   assert.equal(validUuid("123e4567-e89b-12d3-a456-426614174000"), true);

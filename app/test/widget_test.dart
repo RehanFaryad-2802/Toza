@@ -1,11 +1,43 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 import 'package:tazo/main.dart';
 import 'package:tazo/screens.dart';
+import 'package:tazo/api_client.dart';
 
 void main() {
+  testWidgets('chat list shows No chats yet for an empty server response', (
+    tester,
+  ) async {
+    FlutterSecureStorage.setMockInitialValues({
+      'session_token': 'test-session-token',
+    });
+    final api = ApiClient(
+      client: MockClient((request) async {
+        expect(request.url.path, '/conversations');
+        expect(request.headers['authorization'], 'Bearer test-session-token');
+        return http.Response(
+          '{"conversations":[]}',
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ChatListScreen(api: api, storage: const FlutterSecureStorage()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('No chats yet'), findsOneWidget);
+  });
+
   test('phone auth shows the Firebase exception code and message', () {
     final error = FirebaseAuthException(
       code: 'invalid-app-credential',

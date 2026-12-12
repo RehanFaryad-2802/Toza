@@ -506,7 +506,10 @@ class _AccountSetupScreenState extends State<AccountSetupScreen> {
       }
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => const ChatListScreen()),
+        MaterialPageRoute(
+          builder: (_) =>
+              ChatListScreen(api: widget.api, storage: widget.storage),
+        ),
       );
     } catch (error) {
       setState(() => _error = error.toString());
@@ -606,7 +609,10 @@ class _LoginScreenState extends State<LoginScreen> {
       }
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => const ChatListScreen()),
+        MaterialPageRoute(
+          builder: (_) =>
+              ChatListScreen(api: widget.api, storage: widget.storage),
+        ),
       );
     } catch (error) {
       setState(() => _error = error.toString());
@@ -678,31 +684,89 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 }
 
-class ChatListScreen extends StatelessWidget {
-  const ChatListScreen({super.key});
+class ChatListScreen extends StatefulWidget {
+  const ChatListScreen({super.key, this.api, this.storage});
+  final ApiClient? api;
+  final FlutterSecureStorage? storage;
+
+  @override
+  State<ChatListScreen> createState() => _ChatListScreenState();
+}
+
+class _ChatListScreenState extends State<ChatListScreen> {
+  List<Map<String, dynamic>> _chats = [];
+  String _error = '';
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadChats();
+  }
+
+  Future<void> _loadChats() async {
+    try {
+      final token = await (widget.storage ?? const FlutterSecureStorage()).read(
+        key: 'session_token',
+      );
+      final response = await (widget.api ?? ApiClient()).get(
+        '/conversations',
+        token: token,
+      );
+      final conversations = response['conversations'];
+      if (!mounted) return;
+      setState(() {
+        _chats = conversations is List
+            ? conversations.whereType<Map<String, dynamic>>().toList()
+            : [];
+        _error = '';
+        _loading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = error.toString();
+        _loading = false;
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final chats = const [
-      ('Family', 'Dinner at 7'),
-      ('Ahmed', 'See you soon'),
-      ('Work team', 'Meeting moved'),
-    ];
     return Scaffold(
       appBar: AppBar(title: const Text('Chats')),
-      body: ListView.separated(
-        key: const Key('chat-list'),
-        itemCount: chats.length,
-        separatorBuilder: (_, _) => const Divider(height: 1),
-        itemBuilder: (context, index) {
-          final chat = chats[index];
-          return ListTile(
-            leading: CircleAvatar(child: Text(chat.$1.substring(0, 1))),
-            title: Text(chat.$1),
-            subtitle: Text(chat.$2),
-          );
-        },
-      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _error.isNotEmpty
+          ? Center(child: Text(_error))
+          : _chats.isEmpty
+          ? const Center(child: Text('No chats yet'))
+          : ListView.separated(
+              key: const Key('chat-list'),
+              itemCount: _chats.length,
+              separatorBuilder: (_, _) => const Divider(height: 1),
+              itemBuilder: (context, index) {
+                final chat = _chats[index];
+                final titleValue = chat['title'];
+                final title =
+                    titleValue is String && titleValue.trim().isNotEmpty
+                    ? titleValue
+                    : chat['type'] == 'group'
+                    ? 'Group chat'
+                    : 'Direct chat';
+                final subtitleValue = chat['type'];
+                final subtitle = subtitleValue is String
+                    ? subtitleValue == 'group'
+                          ? 'Group'
+                          : 'Direct'
+                    : '';
+                return ListTile(
+                  leading: CircleAvatar(child: Text(title.substring(0, 1))),
+                  title: Text(title),
+                  subtitle: subtitle.isEmpty ? null : Text(subtitle),
+                );
+              },
+            ),
     );
   }
 }
