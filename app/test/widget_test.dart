@@ -10,6 +10,57 @@ import 'package:tazo/screens.dart';
 import 'package:tazo/api_client.dart';
 
 void main() {
+  testWidgets('new chat searches an exact result and opens a conversation', (
+    tester,
+  ) async {
+    FlutterSecureStorage.setMockInitialValues({
+      'session_token': 'test-session-token',
+    });
+    final api = ApiClient(
+      client: MockClient((request) async {
+        if (request.url.path == '/users/search') {
+          expect(request.url.queryParameters['q'], 'alice');
+          return http.Response(
+            '{"users":[{"id":"user-alice","username":"alice","display_name":"Alice","avatar_url":null}]}',
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path == '/conversations' && request.method == 'POST') {
+          expect(request.headers['authorization'], 'Bearer test-session-token');
+          return http.Response(
+            '{"id":"conversation-alice","type":"direct"}',
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path == '/conversations') {
+          return http.Response(
+            '{"conversations":[{"id":"conversation-alice","type":"direct","title":null}]}',
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        return http.Response('{}', 404);
+      }),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: NewChatScreen(api: api, storage: const FlutterSecureStorage()),
+      ),
+    );
+    await tester.enterText(find.byKey(const Key('new-chat-query')), 'alice');
+    await tester.tap(find.byKey(const Key('new-chat-search')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Alice'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('new-chat-user-user-alice')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Chats'), findsOneWidget);
+  });
+
   testWidgets('startup opens chats for a valid stored session', (tester) async {
     FlutterSecureStorage.setMockInitialValues({
       'session_token': 'valid-session',

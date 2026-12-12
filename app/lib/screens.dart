@@ -715,6 +715,152 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 }
 
+class NewChatScreen extends StatefulWidget {
+  const NewChatScreen({super.key, this.api, this.storage});
+  final ApiClient? api;
+  final FlutterSecureStorage? storage;
+
+  @override
+  State<NewChatScreen> createState() => _NewChatScreenState();
+}
+
+class _NewChatScreenState extends State<NewChatScreen> {
+  final _query = TextEditingController();
+  List<Map<String, dynamic>> _users = [];
+  String _error = '';
+  bool _loading = false;
+
+  @override
+  void dispose() {
+    _query.dispose();
+    super.dispose();
+  }
+
+  Future<void> _search() async {
+    final query = _query.text.trim();
+    if (query.isEmpty) {
+      setState(() {
+        _users = [];
+        _error = 'Enter an exact username or phone number.';
+      });
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _error = '';
+    });
+    try {
+      final token = await (widget.storage ?? const FlutterSecureStorage()).read(
+        key: 'session_token',
+      );
+      final response = await (widget.api ?? ApiClient()).get(
+        '/users/search?q=${Uri.encodeQueryComponent(query)}',
+        token: token,
+      );
+      final users = response['users'];
+      if (!mounted) return;
+      setState(() {
+        _users = users is List
+            ? users.whereType<Map<String, dynamic>>().toList()
+            : [];
+        _loading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = error.toString();
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _openConversation(Map<String, dynamic> user) async {
+    final userId = user['id'];
+    if (userId is! String) return;
+    try {
+      final token = await (widget.storage ?? const FlutterSecureStorage()).read(
+        key: 'session_token',
+      );
+      await (widget.api ?? ApiClient()).post('/conversations', {
+        'type': 'direct',
+        'memberIds': [userId],
+      }, token: token);
+      if (!mounted) return;
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(
+          builder: (_) =>
+              ChatListScreen(api: widget.api, storage: widget.storage),
+        ),
+        (_) => false,
+      );
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = error.toString());
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('New chat')),
+      body: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          children: [
+            TextField(
+              key: const Key('new-chat-query'),
+              controller: _query,
+              decoration: const InputDecoration(
+                labelText: 'Exact username or phone',
+                border: OutlineInputBorder(),
+              ),
+              onSubmitted: (_) => _search(),
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                key: const Key('new-chat-search'),
+                onPressed: _loading ? null : _search,
+                child: const Text('Search'),
+              ),
+            ),
+            if (_error.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Text(_error),
+            ],
+            const SizedBox(height: 12),
+            Expanded(
+              child: _loading
+                  ? const Center(child: CircularProgressIndicator())
+                  : ListView(
+                      children: _users
+                          .map(
+                            (user) => ListTile(
+                              key: Key('new-chat-user-${user['id']}'),
+                              title: Text(
+                                user['display_name'] is String
+                                    ? user['display_name'] as String
+                                    : user['username'] is String
+                                    ? user['username'] as String
+                                    : 'User',
+                              ),
+                              subtitle: user['username'] is String
+                                  ? Text(user['username'] as String)
+                                  : null,
+                              onTap: () => _openConversation(user),
+                            ),
+                          )
+                          .toList(),
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class ChatListScreen extends StatefulWidget {
   const ChatListScreen({super.key, this.api, this.storage});
   final ApiClient? api;
@@ -794,7 +940,21 @@ class _ChatListScreenState extends State<ChatListScreen> {
       appBar: AppBar(
         automaticallyImplyLeading: false,
         title: const Text('Chats'),
-        actions: [TextButton(onPressed: _logout, child: const Text('Log out'))],
+        actions: [
+          TextButton(
+            key: const Key('new-chat'),
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) =>
+                      NewChatScreen(api: widget.api, storage: widget.storage),
+                ),
+              );
+            },
+            child: const Text('New chat'),
+          ),
+          TextButton(onPressed: _logout, child: const Text('Log out')),
+        ],
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())

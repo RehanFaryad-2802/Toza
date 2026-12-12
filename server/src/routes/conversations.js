@@ -31,6 +31,22 @@ router.post("/", async (req, res, next) => {
     const userIds = Array.isArray(req.body.memberIds) ? [...new Set(req.body.memberIds.map(String))] : [];
     if (!userIds.length && type === "direct") throw new HttpError(400, "At least one other member is required.", "VALIDATION_ERROR");
     await client.query("BEGIN");
+    if (type === "direct" && userIds.length === 1) {
+      const existing = await client.query(
+        `SELECT c.*
+         FROM conversations c
+         JOIN conversation_members cm1 ON cm1.conversation_id=c.id
+         JOIN conversation_members cm2 ON cm2.conversation_id=c.id
+         WHERE c.type='direct'
+           AND cm1.user_id=$1 AND cm2.user_id=$2
+         LIMIT 1`,
+        [req.user.id, userIds[0]]
+      );
+      if (existing.rows[0]) {
+        await client.query("COMMIT");
+        return res.status(200).json(existing.rows[0]);
+      }
+    }
     const userCheck = await client.query(
       "SELECT id FROM users WHERE id = ANY($1::uuid[])",
       [userIds]

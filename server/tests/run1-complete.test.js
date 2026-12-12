@@ -92,6 +92,81 @@ test("search requires three characters and new-account search rule uses exact us
   assert.equal(searchAllowed("abc"), true);
 });
 
+test("user search accepts only exact username or phone and returns no private fields", async () => {
+  const originalAuthenticate = auth.authenticate;
+  const originalQuery = pool.query;
+  try {
+    auth.authenticate = async () => ({ id: "viewer" });
+    let queryValues = null;
+    pool.query = async (sql, values) => {
+      queryValues = values;
+      return {
+        rows: [{
+          id: "target",
+          username: "alice",
+          display_name: "Alice",
+          avatar_url: null
+        }]
+      };
+    };
+
+    const usernameResponse = await request(createApp())
+      .get("/users/search?q=Alice")
+      .set("Authorization", "Bearer test");
+    assert.equal(usernameResponse.status, 200);
+    assert.equal(queryValues[0], "alice");
+    assert.equal(queryValues[2], "");
+    assert.equal(JSON.stringify(usernameResponse.body).includes("password"), false);
+    assert.equal(JSON.stringify(usernameResponse.body).includes("phone"), false);
+
+    const phoneResponse = await request(createApp())
+      .get("/users/search?q=%2B15551234567")
+      .set("Authorization", "Bearer test");
+    assert.equal(phoneResponse.status, 200);
+    assert.equal(queryValues[2], "+15551234567");
+  } finally {
+    auth.authenticate = originalAuthenticate;
+    pool.query = originalQuery;
+  }
+});
+
+test("direct conversation is reused when it already exists", async () => {
+  const originalAuthenticate = auth.authenticate;
+  const originalConnect = pool.connect;
+  try {
+    auth.authenticate = async () => ({ id: "viewer-user" });
+    pool.connect = async () => ({
+      query: async (sql, values) => {
+        if (sql.includes("BEGIN") || sql.includes("COMMIT") || sql.includes("ROLLBACK")) {
+          return { rows: [] };
+        }
+        if (sql.includes("FROM conversations c")) {
+          return {
+            rows: [{
+              id: "existing-direct",
+              type: "direct",
+              title: null
+            }]
+          };
+        }
+        return { rows: [] };
+      },
+      release: () => {}
+    });
+
+    const response = await request(createApp())
+      .post("/conversations")
+      .set("Authorization", "Bearer test")
+      .send({ type: "direct", memberIds: ["target-user"] });
+
+    assert.equal(response.status, 200);
+    assert.equal(response.body.id, "existing-direct");
+  } finally {
+    auth.authenticate = originalAuthenticate;
+    pool.connect = originalConnect;
+  }
+});
+
 test("search results omit phone numbers", async () => {
   const originalAuthenticate = auth.authenticate;
   const originalQuery = pool.query;

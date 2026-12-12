@@ -2,7 +2,7 @@ const express = require("express");
 const { pool } = require("../db");
 const { requireAuth } = require("../middleware/auth");
 const HttpError = require("../utils/httpError");
-const { searchAllowed } = require("../utils/run1Validation");
+const { searchAllowed, normalizePhone } = require("../utils/run1Validation");
 
 const router = express.Router();
 router.use(requireAuth);
@@ -65,33 +65,21 @@ router.get("/search", async (req, res, next) => {
   try {
     const q = String(req.query.q || "").trim().slice(0, 40);
     if (!searchAllowed(q)) throw new HttpError(400, "Search text must contain at least 3 characters.", "VALIDATION_ERROR");
+    const username = q.toLowerCase();
+    const phone = normalizePhone(q);
     const result = await pool.query(
       `SELECT u.id, u.username, u.display_name, u.avatar_url
        FROM users u
        WHERE u.id<>$2
          AND u.search_visibility<> 'nobody'
-         AND (
-           u.search_visibility='everyone'
-           OR (u.search_visibility='contacts' AND EXISTS (
-             SELECT 1 FROM contacts c WHERE c.owner_id=u.id AND c.contact_id=$2
-           ))
-         )
-         AND (
-           u.username=$3
-           OR (
-             u.created_at <= CURRENT_TIMESTAMP - INTERVAL '7 days'
-             AND (SELECT COUNT(DISTINCT activity_date) FROM account_activity aa
-                  WHERE aa.user_id=u.id) >= 3
-           )
-         )
-         AND (u.username ILIKE $1 OR u.display_name ILIKE $1)
+         AND (u.username=$1 OR u.phone=$3)
          AND NOT EXISTS (
            SELECT 1 FROM blocks b
            WHERE (b.blocker_id=$2 AND b.blocked_id=u.id)
               OR (b.blocker_id=u.id AND b.blocked_id=$2)
          )
        ORDER BY u.username LIMIT 20`,
-      [`%${q}%`, req.user.id, q.toLowerCase()]
+      [username, req.user.id, phone]
     );
     res.json({ users: result.rows });
   } catch (error) { next(error); }
