@@ -5,16 +5,21 @@ import 'screens.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  String? firebaseInitError;
   try {
     await Firebase.initializeApp();
-  } catch (_) {
+  } catch (error, stackTrace) {
     debugPrint('step=firebase-init-failed');
+    debugPrint('error: $error');
+    debugPrint('stackTrace:\n$stackTrace');
+    firebaseInitError = error.toString();
   }
-  runApp(const TazoApp());
+  runApp(TazoApp(firebaseInitError: firebaseInitError));
 }
 
 class TazoApp extends StatelessWidget {
-  const TazoApp({super.key});
+  const TazoApp({super.key, this.firebaseInitError});
+  final String? firebaseInitError;
 
   @override
   Widget build(BuildContext context) {
@@ -31,7 +36,7 @@ class TazoApp extends StatelessWidget {
           brightness: Brightness.dark,
         ),
       ),
-      home: const PhoneEntryScreen(),
+      home: PhoneEntryScreen(initialError: firebaseInitError),
     );
   }
 }

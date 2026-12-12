@@ -43,9 +43,15 @@ String phoneAuthFailureMessage(Object error) {
 }
 
 class PhoneEntryScreen extends StatefulWidget {
-  const PhoneEntryScreen({super.key, this.api, this.storage});
+  const PhoneEntryScreen({
+    super.key,
+    this.api,
+    this.storage,
+    this.initialError,
+  });
   final ApiClient? api;
   final FlutterSecureStorage? storage;
+  final String? initialError;
 
   @override
   State<PhoneEntryScreen> createState() => _PhoneEntryScreenState();
@@ -54,7 +60,7 @@ class PhoneEntryScreen extends StatefulWidget {
 class _PhoneEntryScreenState extends State<PhoneEntryScreen> {
   String _countryCode = '+1';
   final _number = TextEditingController();
-  String _error = '';
+  late String _error = widget.initialError ?? '';
   bool _loading = false;
 
   @override
@@ -176,12 +182,11 @@ class _PhoneEntryScreenState extends State<PhoneEntryScreen> {
           debugPrint('step=firebase-code-auto-retrieval-timeout');
         },
       );
-    } catch (error) {
-      if (error is StateError) {
-        setState(() => _error = error.message.toString());
-      } else {
-        setState(() => _error = phoneAuthFailureMessage(error));
-      }
+    } catch (error, stackTrace) {
+      debugPrint('error: $error');
+      debugPrint('stackTrace:\n$stackTrace');
+      if (!mounted) return;
+      setState(() => _error = error.toString());
     } finally {
       if (mounted) setState(() => _loading = false);
     }
