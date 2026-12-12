@@ -327,15 +327,65 @@ test("client UUID is validated", () => {
 });
 
 test("outsiders cannot join a conversation", async () => {
-  const socketMembership = async (conversationId, userId) =>
-    (conversationId === "known" && userId === "member");
-  assert.equal(await socketMembership("known", "member"), true);
-  assert.equal(await socketMembership("known", "outsider"), false);
+  const originalAuthenticate = auth.authenticate;
+  const originalQuery = pool.query;
+  let currentUserId = "member";
+  try {
+    auth.authenticate = async () => ({ id: currentUserId });
+    pool.query = async (sql, values) => {
+      if (sql.includes("SELECT 1 FROM conversation_members")) {
+        return { rows: values.includes("member") ? [{}] : [] };
+      }
+      if (sql.includes("SELECT type FROM conversations")) {
+        return { rows: [{ type: "direct" }] };
+      }
+      return { rows: [] };
+    };
+
+    currentUserId = "member";
+    const memberResponse = await request(createApp())
+      .post("/conversations/known/members")
+      .set("Authorization", "Bearer test")
+      .send({ userId: "other-user" });
+    assert.equal(memberResponse.status, 201);
+
+    currentUserId = "outsider";
+    const outsiderResponse = await request(createApp())
+      .post("/conversations/known/members")
+      .set("Authorization", "Bearer test")
+      .send({ userId: "other-user" });
+    assert.equal(outsiderResponse.status, 403);
+  } finally {
+    auth.authenticate = originalAuthenticate;
+    pool.query = originalQuery;
+  }
 });
 
-test("blocked users receive no message events", () => {
-  const blocks = (blocker, blocked) => blocker === "alice" && blocked === "bob";
-  assert.equal(blocks("alice", "bob"), true);
+test("blocked users cannot send conversation messages", async () => {
+  const originalAuthenticate = auth.authenticate;
+  const originalQuery = pool.query;
+  try {
+    auth.authenticate = async () => ({ id: "bob" });
+    pool.query = async (sql) => {
+      if (sql.includes("SELECT 1 FROM conversation_members")) {
+        return { rows: [{}] };
+      }
+      if (sql.includes("SELECT status,last_sender_message_at")) {
+        return { rows: [{ status: "blocked" }] };
+      }
+      return { rows: [] };
+    };
+
+    const response = await request(createApp())
+      .post("/conversations/known/messages")
+      .set("Authorization", "Bearer test")
+      .send({ body: "hello" });
+    assert.equal(response.status, 403);
+    assert.equal(response.body.code, "FORBIDDEN");
+  } finally {
+    auth.authenticate = originalAuthenticate;
+    pool.query = originalQuery;
+  }
 });
 
 test("media size and real file type limits are enforced", async () => {
