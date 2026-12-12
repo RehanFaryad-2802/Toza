@@ -58,7 +58,7 @@ async function login({ username, email, password }) {
     [identity, identity]
   );
   const user = result.rows[0];
-  if (!user || !user.password_salt || !user.password_hash) throw new HttpError(401, "Invalid username or password.", "INVALID_CREDENTIALS");
+  if (!user || !user.password_hash) throw new HttpError(401, "Invalid username or password.", "INVALID_CREDENTIALS");
   let valid = false;
   try { valid = await argon2.verify(user.password_hash, password); } catch {}
   if (!valid) throw new HttpError(401, "Invalid username or password.", "INVALID_CREDENTIALS");

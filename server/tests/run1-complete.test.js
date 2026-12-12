@@ -107,6 +107,69 @@ test("search results omit phone numbers", async () => {
   }
 });
 
+test("register then login succeeds with the same username and password", async () => {
+  const originalConnect = pool.connect;
+  const originalQuery = pool.query;
+  let storedUser = null;
+  try {
+    pool.connect = async () => ({
+      query: async (sql, values) => {
+        if (sql.includes("BEGIN") || sql.includes("COMMIT") || sql.includes("ROLLBACK")) {
+          return { rows: [] };
+        }
+        if (sql.includes("INSERT INTO users")) {
+          storedUser = {
+            id: "registered-user",
+            username: values[0],
+            display_name: values[1],
+            email: values[2],
+            password_hash: values[3],
+            password_salt: values[4]
+          };
+          return { rows: [{ ...storedUser }] };
+        }
+        return { rows: [] };
+      },
+      release: () => {}
+    });
+    pool.query = async (sql, values) => {
+      if (sql.includes("SELECT * FROM users")) {
+        if (storedUser && values.includes(storedUser.username)) {
+          return { rows: [{ ...storedUser }] };
+        }
+        return { rows: [] };
+      }
+      if (sql.includes("INSERT INTO auth_sessions")) return { rows: [] };
+      return { rows: [] };
+    };
+
+    const app = createApp();
+    const registerResponse = await request(app)
+      .post("/auth/register")
+      .send({
+        username: "  TestUser  ",
+        displayName: "Test User",
+        password: "correct-password"
+      });
+    assert.equal(registerResponse.status, 201);
+    assert.equal(storedUser.username, "testuser");
+
+    const loginResponse = await request(app)
+      .post("/auth/login")
+      .send({
+        username: "  TESTUSER  ",
+        password: "correct-password"
+      });
+    assert.equal(loginResponse.status, 200);
+    assert.equal(loginResponse.body.user.username, "testuser");
+    assert.equal(typeof loginResponse.body.token, "string");
+    assert.equal("password_hash" in loginResponse.body.user, false);
+  } finally {
+    pool.connect = originalConnect;
+    pool.query = originalQuery;
+  }
+});
+
 test("conversations route returns conversations for the logged-in user", async () => {
   const originalAuthenticate = auth.authenticate;
   const originalQuery = pool.query;

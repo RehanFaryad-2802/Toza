@@ -11,9 +11,10 @@ const router = express.Router();
 
 router.post("/register", async (req, res, next) => {
   try {
-    if (!validUsername(req.body.username)) throw new HttpError(400, "Username must be 3-20 characters using letters, numbers or underscores.", "VALIDATION_ERROR");
+    const username = String(req.body.username || "").trim();
+    if (!validUsername(username)) throw new HttpError(400, "Username must be 3-20 characters using letters, numbers or underscores.", "VALIDATION_ERROR");
     if (!validPassword(req.body.password)) throw new HttpError(400, "Password must be at least 8 characters.", "VALIDATION_ERROR");
-    const result = await auth.register(req.body || {});
+    const result = await auth.register({ ...(req.body || {}), username });
     res.status(201).json(result);
   } catch (error) { next(error); }
 });
