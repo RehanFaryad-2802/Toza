@@ -10,6 +10,58 @@ import 'package:tazo/screens.dart';
 import 'package:tazo/api_client.dart';
 
 void main() {
+  testWidgets('chat screen loads old text and sends a text message', (
+    tester,
+  ) async {
+    FlutterSecureStorage.setMockInitialValues({
+      'session_token': 'test-session-token',
+    });
+    final api = ApiClient(
+      client: MockClient((request) async {
+        if (request.url.path.endsWith('/messages') && request.method == 'GET') {
+          expect(request.headers['authorization'], 'Bearer test-session-token');
+          return http.Response(
+            '{"messages":[{"id":"old-message","conversation_id":"conversation-1","body":"Old hello","message_type":"text"}]}',
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path.endsWith('/messages') &&
+            request.method == 'POST') {
+          expect(request.headers['authorization'], 'Bearer test-session-token');
+          return http.Response(
+            '{"id":"new-message","conversation_id":"conversation-1","body":"New hello","message_type":"text"}',
+            201,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        return http.Response('{}', 404);
+      }),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ChatScreen(
+          conversationId: 'conversation-1',
+          title: 'Alice',
+          api: api,
+          storage: const FlutterSecureStorage(),
+          enableSocket: false,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Old hello'), findsOneWidget);
+
+    await tester.enterText(
+      find.byKey(const Key('chat-message-input')),
+      'New hello',
+    );
+    await tester.tap(find.byKey(const Key('chat-send')));
+    await tester.pumpAndSettle();
+    expect(find.text('New hello'), findsOneWidget);
+  });
+
   testWidgets(
     'forgot password screen exposes verification and password fields',
     (tester) async {

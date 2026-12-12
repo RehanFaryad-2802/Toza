@@ -5,6 +5,9 @@ const createApp = require("../src/app");
 const auth = require("../src/services/auth");
 const { pool } = require("../src/db");
 const adapters = require("../src/services/adapters");
+const http = require("http");
+const setupSocket = require("../src/realtime/socket");
+const { io: ioClient } = require("socket.io-client");
 const {
   validUsername, validPassword, validUuid, searchAllowed, loginLocked
 } = require("../src/utils/run1Validation");
@@ -355,6 +358,153 @@ test("outsiders cannot join a conversation", async () => {
       .set("Authorization", "Bearer test")
       .send({ userId: "other-user" });
     assert.equal(outsiderResponse.status, 403);
+  } finally {
+    auth.authenticate = originalAuthenticate;
+    pool.query = originalQuery;
+  }
+});
+
+test("Socket.IO sends text to members and blocks a non-member", async () => {
+  const originalAuthenticate = auth.authenticate;
+  const originalQuery = pool.query;
+  let httpServer;
+  let io;
+  const clients = [];
+  try {
+    auth.authenticate = async (token) => ({
+      id: token === "member-token" ? "member" : "outsider"
+    });
+    pool.query = async (sql, values) => {
+      if (sql.includes("SELECT 1 FROM conversation_members")) {
+        return { rows: values.includes("member") ? [{}] : [] };
+      }
+      if (sql.includes("INSERT INTO messages")) {
+        return {
+          rows: [{
+            id: "live-message",
+            conversation_id: values[0],
+            sender_id: values[1],
+            body: values[2],
+            message_type: "text"
+          }]
+        };
+      }
+      return { rows: [] };
+    };
+
+    const app = createApp();
+    httpServer = http.createServer(app);
+    io = setupSocket(httpServer);
+    await new Promise((resolve) => httpServer.listen(0, "127.0.0.1", resolve));
+    const address = httpServer.address();
+
+    const connect = (token) => new Promise((resolve, reject) => {
+      const client = ioClient(`http://127.0.0.1:${address.port}`, {
+        transports: ["websocket"],
+        auth: { token },
+        reconnection: false
+      });
+      clients.push(client);
+      client.once("connect", () => resolve(client));
+      client.once("connect_error", reject);
+    });
+
+    const member = await connect("member-token");
+    const otherMember = await connect("member-token");
+    const outsider = await connect("outsider-token");
+    member.emit("conversation.join", "known");
+    otherMember.emit("conversation.join", "known");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const liveMessage = await new Promise((resolve) => {
+      otherMember.once("message.created", resolve);
+      member.emit("message.send", {
+        conversationId: "known",
+        body: "Live hello"
+      }, () => {});
+    });
+    assert.equal(liveMessage.body, "Live hello");
+
+    const outsiderAck = await new Promise((resolve) => {
+      outsider.emit("message.send", {
+        conversationId: "known",
+        body: "Not allowed"
+      }, resolve);
+    });
+    assert.equal(outsiderAck.ok, false);
+    assert.equal(outsiderAck.code, "FORBIDDEN");
+  } finally {
+    clients.forEach((client) => client.close());
+    if (io) io.close();
+    if (httpServer) await new Promise((resolve) => httpServer.close(resolve));
+    auth.authenticate = originalAuthenticate;
+    pool.query = originalQuery;
+  }
+});
+
+test("conversation members can load and send text; non-members are blocked", async () => {
+  const originalAuthenticate = auth.authenticate;
+  const originalQuery = pool.query;
+  let currentUserId = "member";
+  try {
+    auth.authenticate = async () => ({ id: currentUserId });
+    pool.query = async (sql, values) => {
+      if (sql.includes("SELECT 1 FROM conversation_members")) {
+        return { rows: values.includes("member") ? [{}] : [] };
+      }
+      if (sql.includes("SELECT * FROM messages")) {
+        return {
+          rows: [{
+            id: "message-1",
+            conversation_id: "known",
+            sender_id: "member",
+            body: "Hello",
+            message_type: "text",
+            created_at: "2026-12-12T10:00:00.000Z"
+          }]
+        };
+      }
+      if (sql.includes("SELECT status,last_sender_message_at")) {
+        return { rows: [] };
+      }
+      if (sql.includes("INSERT INTO messages")) {
+        return {
+          rows: [{
+            id: "message-2",
+            conversation_id: values[0],
+            sender_id: values[1],
+            body: values[2],
+            message_type: "text"
+          }]
+        };
+      }
+      return { rows: [] };
+    };
+
+    currentUserId = "member";
+    const loadResponse = await request(createApp())
+      .get("/conversations/known/messages")
+      .set("Authorization", "Bearer test");
+    assert.equal(loadResponse.status, 200);
+    assert.equal(loadResponse.body.messages[0].body, "Hello");
+
+    const sendResponse = await request(createApp())
+      .post("/conversations/known/messages")
+      .set("Authorization", "Bearer test")
+      .send({ body: "Sent by member", messageType: "text" });
+    assert.equal(sendResponse.status, 201);
+    assert.equal(sendResponse.body.body, "Sent by member");
+
+    currentUserId = "outsider";
+    const outsiderLoad = await request(createApp())
+      .get("/conversations/known/messages")
+      .set("Authorization", "Bearer test");
+    assert.equal(outsiderLoad.status, 403);
+    const outsiderSend = await request(createApp())
+      .post("/conversations/known/messages")
+      .set("Authorization", "Bearer test")
+      .send({ body: "Not allowed", messageType: "text" });
+    assert.equal(outsiderSend.status, 403);
   } finally {
     auth.authenticate = originalAuthenticate;
     pool.query = originalQuery;

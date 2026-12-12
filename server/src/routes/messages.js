@@ -60,7 +60,13 @@ router.post("/conversations/:conversationId/messages", requireAuth, async (req, 
     }
     const body = typeof req.body.body === "string" ? req.body.body.trim() : "";
     if (!body || body.length > 8000) throw new HttpError(400, "Message body must contain 1-8000 characters.", "VALIDATION_ERROR");
-    const messageType = ["text", "image", "file", "audio"].includes(req.body.messageType) ? req.body.messageType : "text";
+    if (req.body.messageType && req.body.messageType !== "text") {
+      throw new HttpError(400, "Only text messages are supported.", "VALIDATION_ERROR");
+    }
+    if (req.body.mediaUrl || req.body.replyToId) {
+      throw new HttpError(400, "Only text messages are supported.", "VALIDATION_ERROR");
+    }
+    const messageType = "text";
     const result = await pool.query(
       `INSERT INTO messages (conversation_id,sender_id,body,message_type,media_url,reply_to_id,client_uuid)
        VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,

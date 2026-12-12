@@ -5,8 +5,10 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:socket_io_client/socket_io_client.dart' as socket_io;
 
 import '../api_client.dart';
+import '../config.dart';
 import '../error_banner.dart';
 
 const countryCodes = <String>['+1', '+44', '+92', '+971', '+966'];
@@ -1070,6 +1072,216 @@ class _NewChatScreenState extends State<NewChatScreen> {
   }
 }
 
+class ChatScreen extends StatefulWidget {
+  const ChatScreen({
+    super.key,
+    required this.conversationId,
+    required this.title,
+    this.api,
+    this.storage,
+    this.enableSocket = true,
+  });
+  final String conversationId;
+  final String title;
+  final ApiClient? api;
+  final FlutterSecureStorage? storage;
+  final bool enableSocket;
+
+  @override
+  State<ChatScreen> createState() => _ChatScreenState();
+}
+
+class _ChatScreenState extends State<ChatScreen> {
+  final _message = TextEditingController();
+  final List<Map<String, dynamic>> _messages = [];
+  socket_io.Socket? _socket;
+  String _error = '';
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadMessages();
+    if (widget.enableSocket) _connectSocket();
+  }
+
+  @override
+  void dispose() {
+    _socket?.dispose();
+    _message.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadMessages() async {
+    try {
+      final token = await (widget.storage ?? const FlutterSecureStorage()).read(
+        key: 'session_token',
+      );
+      final response = await (widget.api ?? ApiClient()).get(
+        '/conversations/${widget.conversationId}/messages',
+        token: token,
+      );
+      final messages = response['messages'];
+      if (!mounted) return;
+      setState(() {
+        _messages
+          ..clear()
+          ..addAll(
+            messages is List
+                ? messages.whereType<Map<String, dynamic>>().toList()
+                : [],
+          );
+        _loading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = error.toString();
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _connectSocket() async {
+    final token = await (widget.storage ?? const FlutterSecureStorage()).read(
+      key: 'session_token',
+    );
+    final socket = socket_io.io(
+      tazoServerAddress,
+      socket_io.OptionBuilder()
+          .setTransports(['websocket'])
+          .enableReconnection()
+          .setAuth({'token': token})
+          .build(),
+    );
+    _socket = socket;
+    socket.onConnect((_) {
+      socket.emit('conversation.join', widget.conversationId);
+    });
+    socket.on('message.created', (data) {
+      if (data is Map && data['conversation_id'] == widget.conversationId) {
+        if (!mounted) return;
+        setState(() {
+          final message = Map<String, dynamic>.from(data);
+          if (!_messages.any((item) => item['id'] == message['id'])) {
+            _messages.add(message);
+          }
+        });
+      }
+    });
+  }
+
+  Future<void> _send() async {
+    final body = _message.text.trim();
+    if (body.isEmpty) return;
+    final token = await (widget.storage ?? const FlutterSecureStorage()).read(
+      key: 'session_token',
+    );
+    try {
+      if (_socket != null && _socket!.connected) {
+        _socket!.emitWithAck(
+          'message.send',
+          {'conversationId': widget.conversationId, 'body': body},
+          ack: (response) {
+            if (!mounted) return;
+            if (response is Map &&
+                response['ok'] == true &&
+                response['message'] is Map) {
+              final message = Map<String, dynamic>.from(
+                response['message'] as Map,
+              );
+              setState(() {
+                if (!_messages.any((item) => item['id'] == message['id'])) {
+                  _messages.add(message);
+                }
+                _message.clear();
+                _error = '';
+              });
+            } else {
+              setState(
+                () => _error = response is Map
+                    ? response['message']?.toString() ??
+                          'Could not send message.'
+                    : 'Could not send message.',
+              );
+            }
+          },
+        );
+        return;
+      }
+      final message = await (widget.api ?? ApiClient()).post(
+        '/conversations/${widget.conversationId}/messages',
+        {'body': body, 'messageType': 'text'},
+        token: token,
+      );
+      if (!mounted) return;
+      setState(() {
+        if (!_messages.any((item) => item['id'] == message['id'])) {
+          _messages.add(message);
+        }
+        _message.clear();
+        _error = '';
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = error.toString());
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(widget.title)),
+      body: Column(
+        children: [
+          if (_error.isNotEmpty) ErrorBanner(message: _error),
+          Expanded(
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : ListView.builder(
+                    key: const Key('chat-messages'),
+                    itemCount: _messages.length,
+                    itemBuilder: (context, index) {
+                      final message = _messages[index];
+                      final body = message['body'];
+                      return ListTile(
+                        key: Key('chat-message-${message['id']}'),
+                        title: Text(body is String ? body : ''),
+                      );
+                    },
+                  ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    key: const Key('chat-message-input'),
+                    controller: _message,
+                    decoration: const InputDecoration(
+                      labelText: 'Message',
+                      border: OutlineInputBorder(),
+                    ),
+                    onSubmitted: (_) => _send(),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                IconButton(
+                  key: const Key('chat-send'),
+                  tooltip: 'Send',
+                  onPressed: _send,
+                  icon: const Icon(Icons.send),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class ChatListScreen extends StatefulWidget {
   const ChatListScreen({super.key, this.api, this.storage});
   final ApiClient? api;
@@ -1194,6 +1406,20 @@ class _ChatListScreenState extends State<ChatListScreen> {
                   leading: CircleAvatar(child: Text(title.substring(0, 1))),
                   title: Text(title),
                   subtitle: subtitle.isEmpty ? null : Text(subtitle),
+                  onTap: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => ChatScreen(
+                          conversationId: chat['id'] is String
+                              ? chat['id'] as String
+                              : '',
+                          title: title,
+                          api: widget.api,
+                          storage: widget.storage,
+                        ),
+                      ),
+                    );
+                  },
                 );
               },
             ),
