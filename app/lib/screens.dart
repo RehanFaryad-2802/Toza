@@ -27,7 +27,10 @@ String phoneAuthFailureMessage(Object error) {
       case 'invalid-credential':
         return 'The code could not be confirmed. Request a new code.';
       default:
-        return 'Phone sign-in failed. Check the code and try again.';
+        final message = error.message?.trim();
+        return message == null || message.isEmpty
+            ? error.code
+            : '${error.code}: $message';
     }
   }
   if (error is ApiException &&
@@ -162,6 +165,10 @@ class _PhoneEntryScreenState extends State<PhoneEntryScreen> {
           await _confirmCredential(credential, '$_countryCode$digits');
         },
         verificationFailed: (error) {
+          debugPrint(
+            'firebase-phone-verification-failed code=${error.code} '
+            'message=${error.message}',
+          );
           if (!mounted) return;
           setState(() => _error = phoneAuthFailureMessage(error));
         },
@@ -185,8 +192,14 @@ class _PhoneEntryScreenState extends State<PhoneEntryScreen> {
     } catch (error, stackTrace) {
       debugPrint('error: $error');
       debugPrint('stackTrace:\n$stackTrace');
+      if (error is FirebaseAuthException) {
+        debugPrint(
+          'firebase-phone-request-failed code=${error.code} '
+          'message=${error.message}',
+        );
+      }
       if (!mounted) return;
-      setState(() => _error = error.toString());
+      setState(() => _error = phoneAuthFailureMessage(error));
     } finally {
       if (mounted) setState(() => _loading = false);
     }

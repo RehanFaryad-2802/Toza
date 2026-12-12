@@ -1,10 +1,23 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 
 import 'package:tazo/main.dart';
 import 'package:tazo/screens.dart';
 
 void main() {
+  test('phone auth shows the Firebase exception code and message', () {
+    final error = FirebaseAuthException(
+      code: 'invalid-app-credential',
+      message: 'Invalid app credential',
+    );
+
+    expect(
+      phoneAuthFailureMessage(error),
+      'invalid-app-credential: Invalid app credential',
+    );
+  });
+
   testWidgets('phone entry screen opens with country prefix', (tester) async {
     await tester.pumpWidget(const TazoApp());
     expect(find.text('Phone number'), findsWidgets);
