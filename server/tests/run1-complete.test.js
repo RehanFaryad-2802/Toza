@@ -280,6 +280,47 @@ test("conversations route returns conversations for the logged-in user", async (
   }
 });
 
+test("forgot password verifies the Firebase phone before changing the password", async () => {
+  const originalVerify = adapters.firebasePhone.verifyIdToken;
+  const originalQuery = pool.query;
+  let updateCalled = false;
+  try {
+    pool.query = async (sql, values) => {
+      if (sql.includes("UPDATE users SET password_hash")) {
+        updateCalled = true;
+        return { rowCount: 1 };
+      }
+      return { rows: [] };
+    };
+    adapters.firebasePhone.verifyIdToken = async () => ({
+      phone_number: "+15550001111"
+    });
+
+    const mismatch = await request(createApp())
+      .post("/auth/forgot-password/reset")
+      .send({
+        phone: "+15550002222",
+        idToken: "firebase-token",
+        password: "new-password"
+      });
+    assert.equal(mismatch.status, 403);
+    assert.equal(updateCalled, false);
+
+    const success = await request(createApp())
+      .post("/auth/forgot-password/reset")
+      .send({
+        phone: "+15550001111",
+        idToken: "firebase-token",
+        password: "new-password"
+      });
+    assert.equal(success.status, 200);
+    assert.equal(updateCalled, true);
+  } finally {
+    adapters.firebasePhone.verifyIdToken = originalVerify;
+    pool.query = originalQuery;
+  }
+});
+
 test("client UUID is validated", () => {
   assert.equal(validUuid("not-a-uuid"), false);
   assert.equal(validUuid("123e4567-e89b-12d3-a456-426614174000"), true);

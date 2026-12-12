@@ -706,6 +706,215 @@ class _LoginScreenState extends State<LoginScreen> {
                   },
                   child: const Text('Create account'),
                 ),
+                TextButton(
+                  key: const Key('forgot-password'),
+                  onPressed: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => ForgotPasswordScreen(
+                          api: widget.api,
+                          storage: widget.storage,
+                        ),
+                      ),
+                    );
+                  },
+                  child: const Text('Forgot password'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class ForgotPasswordScreen extends StatefulWidget {
+  const ForgotPasswordScreen({super.key, this.api, this.storage});
+  final ApiClient? api;
+  final FlutterSecureStorage? storage;
+
+  @override
+  State<ForgotPasswordScreen> createState() => _ForgotPasswordScreenState();
+}
+
+class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
+  final _phone = TextEditingController();
+  final _code = TextEditingController();
+  final _password = TextEditingController();
+  String _verificationId = '';
+  String _error = '';
+  bool _loading = false;
+  bool _passwordVisible = false;
+
+  @override
+  void dispose() {
+    _phone.dispose();
+    _code.dispose();
+    _password.dispose();
+    super.dispose();
+  }
+
+  Future<void> _sendCode() async {
+    final phone = _phone.text.trim();
+    if (phone.isEmpty) {
+      setState(() => _error = 'Enter your phone number.');
+      return;
+    }
+    setState(() {
+      _error = '';
+      _loading = true;
+    });
+    try {
+      await (widget.api ?? ApiClient()).post('/auth/forgot-password/code', {
+        'phone': phone,
+      });
+      if (Platform.isWindows) {
+        throw StateError(
+          'Windows does not support Firebase phone sign-in. Use the Android app route.',
+        );
+      }
+      await FirebaseAuth.instance.verifyPhoneNumber(
+        phoneNumber: phone,
+        verificationCompleted: (_) {},
+        verificationFailed: (error) {
+          if (!mounted) return;
+          setState(() => _error = phoneAuthFailureMessage(error));
+        },
+        codeSent: (verificationId, _) {
+          if (!mounted) return;
+          setState(() => _verificationId = verificationId);
+        },
+        codeAutoRetrievalTimeout: (_) {},
+      );
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = error.toString());
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _resetPassword() async {
+    if (!RegExp(r'^\d{6}$').hasMatch(_code.text)) {
+      setState(() => _error = 'Enter the 6-digit code.');
+      return;
+    }
+    if (_password.text.length < 8) {
+      setState(() => _error = 'Password must be at least 8 characters.');
+      return;
+    }
+    if (_verificationId.isEmpty) {
+      setState(() => _error = 'Request a new verification code first.');
+      return;
+    }
+    setState(() {
+      _error = '';
+      _loading = true;
+    });
+    try {
+      final credential = PhoneAuthProvider.credential(
+        verificationId: _verificationId,
+        smsCode: _code.text,
+      );
+      final result = await FirebaseAuth.instance.signInWithCredential(
+        credential,
+      );
+      final idToken = await result.user?.getIdToken();
+      if (idToken == null || idToken.isEmpty) {
+        throw FirebaseAuthException(
+          code: 'invalid-credential',
+          message: 'Firebase did not return an ID token.',
+        );
+      }
+      await (widget.api ?? ApiClient()).post('/auth/forgot-password/reset', {
+        'phone': _phone.text.trim(),
+        'idToken': idToken,
+        'password': _password.text,
+      });
+      if (!mounted) return;
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(
+          builder: (_) => LoginScreen(api: widget.api, storage: widget.storage),
+        ),
+        (_) => false,
+      );
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = phoneAuthFailureMessage(error));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Forgot password')),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                ErrorBanner(message: _error),
+                TextField(
+                  key: const Key('forgot-phone'),
+                  controller: _phone,
+                  keyboardType: TextInputType.phone,
+                  decoration: const InputDecoration(
+                    labelText: 'Phone',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                FilledButton(
+                  key: const Key('forgot-send-code'),
+                  onPressed: _loading ? null : _sendCode,
+                  child: const Text('Send verification code'),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  key: const Key('forgot-code'),
+                  controller: _code,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Verification code',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  key: const Key('forgot-password'),
+                  controller: _password,
+                  obscureText: !_passwordVisible,
+                  decoration: InputDecoration(
+                    labelText: 'New password',
+                    border: const OutlineInputBorder(),
+                    suffixIcon: IconButton(
+                      key: const Key('forgot-password-toggle'),
+                      tooltip: _passwordVisible
+                          ? 'Hide password'
+                          : 'Show password',
+                      icon: Icon(
+                        _passwordVisible
+                            ? Icons.visibility_off
+                            : Icons.visibility,
+                      ),
+                      onPressed: () {
+                        setState(() => _passwordVisible = !_passwordVisible);
+                      },
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                FilledButton(
+                  key: const Key('forgot-reset'),
+                  onPressed: _loading ? null : _resetPassword,
+                  child: const Text('Set new password'),
+                ),
               ],
             ),
           ),

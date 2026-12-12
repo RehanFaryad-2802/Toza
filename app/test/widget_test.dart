@@ -10,6 +10,27 @@ import 'package:tazo/screens.dart';
 import 'package:tazo/api_client.dart';
 
 void main() {
+  testWidgets(
+    'forgot password screen exposes verification and password fields',
+    (tester) async {
+      await tester.pumpWidget(const MaterialApp(home: ForgotPasswordScreen()));
+
+      expect(find.text('Forgot password'), findsWidgets);
+      expect(find.byKey(const Key('forgot-phone')), findsOneWidget);
+      expect(find.byKey(const Key('forgot-code')), findsOneWidget);
+      expect(find.byKey(const Key('forgot-password')), findsOneWidget);
+
+      TextField password = tester.widget(
+        find.byKey(const Key('forgot-password')),
+      );
+      expect(password.obscureText, isTrue);
+      await tester.tap(find.byKey(const Key('forgot-password-toggle')));
+      await tester.pump();
+      password = tester.widget(find.byKey(const Key('forgot-password')));
+      expect(password.obscureText, isFalse);
+    },
+  );
+
   testWidgets('new chat searches an exact result and opens a conversation', (
     tester,
   ) async {

@@ -110,12 +110,19 @@ router.post("/forgot-password/reset", async (req, res, next) => {
     const idToken = String(req.body.idToken || "");
     if (!phone || !idToken) throw new HttpError(400, "Phone and verification token are required.", "VALIDATION_ERROR");
     if (!validPassword(req.body.password)) throw new HttpError(400, "Password must be at least 8 characters.", "VALIDATION_ERROR");
-    await firebasePhone.verifyIdToken(idToken);
+    const decoded = await firebasePhone.verifyIdToken(idToken);
+    const verifiedPhone = normalizePhone(decoded && (decoded.phone_number || decoded.phoneNumber));
+    if (!verifiedPhone || verifiedPhone !== phone) {
+      throw new HttpError(403, "The Firebase verification does not match this phone number.", "PHONE_VERIFICATION_MISMATCH");
+    }
     const passwordHash = await auth.hashPassword(req.body.password);
-    await pool.query(
+    const result = await pool.query(
       "UPDATE users SET password_hash=$1,password_salt=$2,updated_at=CURRENT_TIMESTAMP WHERE phone=$3",
       [passwordHash.hash, null, phone]
     );
+    if (result.rowCount === 0) {
+      throw new HttpError(404, "No account is registered for this phone number.", "NOT_FOUND");
+    }
     res.json({ message: "Password updated." });
   } catch (error) { next(error); }
 });
