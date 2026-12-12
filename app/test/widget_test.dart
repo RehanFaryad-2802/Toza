@@ -10,6 +10,101 @@ import 'package:tazo/screens.dart';
 import 'package:tazo/api_client.dart';
 
 void main() {
+  testWidgets('startup opens chats for a valid stored session', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({
+      'session_token': 'valid-session',
+    });
+    final api = ApiClient(
+      client: MockClient((request) async {
+        if (request.url.path == '/users/me') {
+          expect(request.headers['authorization'], 'Bearer valid-session');
+          return http.Response(
+            '{"user":{"id":"user-1"}}',
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path == '/conversations') {
+          return http.Response(
+            '{"conversations":[]}',
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        return http.Response('{}', 404);
+      }),
+    );
+
+    await tester.pumpWidget(
+      TazoApp(api: api, storage: const FlutterSecureStorage()),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Chats'), findsOneWidget);
+  });
+
+  testWidgets('startup opens login for an invalid stored session', (
+    tester,
+  ) async {
+    FlutterSecureStorage.setMockInitialValues({
+      'session_token': 'invalid-session',
+    });
+    final api = ApiClient(
+      client: MockClient((request) async {
+        expect(request.url.path, '/users/me');
+        return http.Response(
+          '{"message":"Authentication is invalid or expired.","code":"UNAUTHORIZED"}',
+          401,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+    );
+
+    await tester.pumpWidget(
+      TazoApp(api: api, storage: const FlutterSecureStorage()),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('login')), findsOneWidget);
+  });
+
+  testWidgets('logout clears the stored session and opens login', (
+    tester,
+  ) async {
+    FlutterSecureStorage.setMockInitialValues({
+      'session_token': 'valid-session',
+    });
+    final api = ApiClient(
+      client: MockClient((request) async {
+        if (request.url.path == '/conversations') {
+          return http.Response(
+            '{"conversations":[]}',
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path == '/auth/logout') {
+          expect(request.headers['authorization'], 'Bearer valid-session');
+          return http.Response('', 204);
+        }
+        return http.Response('{}', 404);
+      }),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ChatListScreen(api: api, storage: const FlutterSecureStorage()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Log out'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('login')), findsOneWidget);
+    final storage = const FlutterSecureStorage();
+    expect(await storage.read(key: 'session_token'), isNull);
+  });
+
   testWidgets('chat list shows No chats yet for an empty server response', (
     tester,
   ) async {
@@ -51,18 +146,44 @@ void main() {
   });
 
   testWidgets('phone entry screen opens with country prefix', (tester) async {
-    await tester.pumpWidget(const TazoApp());
+    await tester.pumpWidget(const MaterialApp(home: PhoneEntryScreen()));
     expect(find.text('Phone number'), findsWidgets);
     expect(find.byKey(const Key('country-code')), findsOneWidget);
     expect(find.byKey(const Key('phone-number')), findsOneWidget);
   });
 
-  testWidgets('login screen opens from create account link', (tester) async {
-    await tester.pumpWidget(const TazoApp());
-    await tester.tap(find.text('I already have an account'));
+  testWidgets('login screen opens the phone create-account flow', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const MaterialApp(home: LoginScreen()));
+    await tester.tap(find.text('Create account'));
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('username')), findsOneWidget);
-    expect(find.byKey(const Key('password')), findsOneWidget);
+    expect(find.byKey(const Key('phone-number')), findsOneWidget);
+  });
+
+  testWidgets('register and login password fields show and hide text', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(home: AccountSetupScreen(phone: '+15551234567')),
+    );
+
+    TextField signupPassword = tester.widget(
+      find.byKey(const Key('signup-password')),
+    );
+    expect(signupPassword.obscureText, isTrue);
+    await tester.tap(find.byKey(const Key('signup-password-toggle')));
+    await tester.pump();
+    signupPassword = tester.widget(find.byKey(const Key('signup-password')));
+    expect(signupPassword.obscureText, isFalse);
+
+    await tester.pumpWidget(const MaterialApp(home: LoginScreen()));
+    TextField loginPassword = tester.widget(find.byKey(const Key('password')));
+    expect(loginPassword.obscureText, isTrue);
+    await tester.tap(find.byKey(const Key('login-password-toggle')));
+    await tester.pump();
+    loginPassword = tester.widget(find.byKey(const Key('password')));
+    expect(loginPassword.obscureText, isFalse);
   });
 
   testWidgets('code entry screen rejects an incomplete code', (tester) async {

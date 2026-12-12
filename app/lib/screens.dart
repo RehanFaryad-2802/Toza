@@ -462,6 +462,7 @@ class _AccountSetupScreenState extends State<AccountSetupScreen> {
   final _password = TextEditingController();
   String _error = '';
   bool _loading = false;
+  bool _passwordVisible = false;
 
   @override
   void dispose() {
@@ -543,10 +544,24 @@ class _AccountSetupScreenState extends State<AccountSetupScreen> {
                 TextField(
                   key: const Key('signup-password'),
                   controller: _password,
-                  obscureText: true,
-                  decoration: const InputDecoration(
+                  obscureText: !_passwordVisible,
+                  decoration: InputDecoration(
                     labelText: 'Password',
-                    border: OutlineInputBorder(),
+                    border: const OutlineInputBorder(),
+                    suffixIcon: IconButton(
+                      key: const Key('signup-password-toggle'),
+                      tooltip: _passwordVisible
+                          ? 'Hide password'
+                          : 'Show password',
+                      icon: Icon(
+                        _passwordVisible
+                            ? Icons.visibility_off
+                            : Icons.visibility,
+                      ),
+                      onPressed: () {
+                        setState(() => _passwordVisible = !_passwordVisible);
+                      },
+                    ),
                   ),
                 ),
                 const SizedBox(height: 16),
@@ -569,9 +584,10 @@ class _AccountSetupScreenState extends State<AccountSetupScreen> {
 }
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key, this.api, this.storage});
+  const LoginScreen({super.key, this.api, this.storage, this.initialError});
   final ApiClient? api;
   final FlutterSecureStorage? storage;
+  final String? initialError;
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -580,8 +596,9 @@ class LoginScreen extends StatefulWidget {
 class _LoginScreenState extends State<LoginScreen> {
   final _username = TextEditingController();
   final _password = TextEditingController();
-  String _error = '';
+  late String _error = widget.initialError ?? '';
   bool _loading = false;
+  bool _passwordVisible = false;
 
   @override
   void dispose() {
@@ -646,10 +663,24 @@ class _LoginScreenState extends State<LoginScreen> {
                 TextField(
                   key: const Key('password'),
                   controller: _password,
-                  obscureText: true,
-                  decoration: const InputDecoration(
+                  obscureText: !_passwordVisible,
+                  decoration: InputDecoration(
                     labelText: 'Password',
-                    border: OutlineInputBorder(),
+                    border: const OutlineInputBorder(),
+                    suffixIcon: IconButton(
+                      key: const Key('login-password-toggle'),
+                      tooltip: _passwordVisible
+                          ? 'Hide password'
+                          : 'Show password',
+                      icon: Icon(
+                        _passwordVisible
+                            ? Icons.visibility_off
+                            : Icons.visibility,
+                      ),
+                      onPressed: () {
+                        setState(() => _passwordVisible = !_passwordVisible);
+                      },
+                    ),
                   ),
                 ),
                 const SizedBox(height: 16),
@@ -731,10 +762,40 @@ class _ChatListScreenState extends State<ChatListScreen> {
     }
   }
 
+  Future<void> _logout() async {
+    try {
+      final storage = widget.storage ?? const FlutterSecureStorage();
+      final token = await storage.read(key: 'session_token');
+      if (token != null && token.isNotEmpty) {
+        await (widget.api ?? ApiClient()).post(
+          '/auth/logout',
+          {},
+          token: token,
+        );
+      }
+      await storage.delete(key: 'session_token');
+    } catch (_) {
+      await (widget.storage ?? const FlutterSecureStorage()).delete(
+        key: 'session_token',
+      );
+    }
+    if (!mounted) return;
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(
+        builder: (_) => LoginScreen(api: widget.api, storage: widget.storage),
+      ),
+      (_) => false,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Chats')),
+      appBar: AppBar(
+        automaticallyImplyLeading: false,
+        title: const Text('Chats'),
+        actions: [TextButton(onPressed: _logout, child: const Text('Log out'))],
+      ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _error.isNotEmpty
